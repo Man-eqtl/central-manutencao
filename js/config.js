@@ -1,0 +1,22 @@
+// Configuração da Central de Manutenção
+// Use o MESMO projeto do Supabase do Banco de Horas / Painel de Gestão.
+// Supabase → Project Settings → API Keys: copie a Project URL e a chave "anon public" (ou "publishable").
+// Essa chave pode ficar aqui: ela é pública, quem protege os dados são as regras do banco.
+// NUNCA coloque a chave "service_role" / "secret" neste arquivo.
+window.CONFIG = {
+  SUPABASE_URL: 'https://COLE_AQUI_O_ID_DO_PROJETO.supabase.co',
+  SUPABASE_ANON_KEY: 'COLE_AQUI_A_CHAVE_ANON_PUBLIC',
+  DOMINIO_EMAIL: 'equatorialenergia.com.br',
+
+  NOME: 'Central de Manutenção',
+  SUBTITULO: 'Gerência de Manutenção · Super Sul',
+
+  // Nome da função de acesso no Supabase (Edge Functions → .../functions/v1/NOME)
+  FUNCAO_ACESSO: 'central-acesso',
+
+  // Logo do topo (opcional). Ex.: suba img/logo.png no repositório e escreva 'img/logo.png'.
+  LOGO_URL: '',
+
+  // Endereço do Painel de Gestão (Rotina e Banco de Horas), usado nos atalhos da tela de acessos
+  PORTAL_URL: '../painel-rh/',
+};

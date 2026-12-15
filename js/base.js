@@ -1,0 +1,303 @@
+/* =====================================================================
+   Central de Manutenção — base: conexão, utilidades, login, topo e rotas
+   ===================================================================== */
+'use strict';
+
+const sb = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+const App = { eu: null, sistemas: [], charts: [], rota: '', pedidos: 0 };
+const BASES = ['Floriano', 'Bom Jesus', 'São Raimundo Nonato', 'Picos', 'Oeiras'];
+const REGIONAL_DA_BASE = { 'Floriano': 'Floriano', 'Bom Jesus': 'Floriano', 'São Raimundo Nonato': 'Floriano', 'Picos': 'Picos', 'Oeiras': 'Picos' };
+const NIVEL_NOME = { ver: 'Ver', editar: 'Editar', admin: 'Admin' };
+
+/* ---------- utilidades ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ic = (nome, extra = '') => `<i class="ti ti-${esc(nome)}" aria-hidden="true" ${extra}></i>`;
+const fmtN = (n) => Number(n || 0).toLocaleString('pt-BR');
+const pct = (a, b) => (b ? Math.round((100 * a) / b) + '%' : '—');
+const norm = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
+const titulo = (s) => String(s || '').toLowerCase().replace(/(^|[\s\-/(])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())
+  .replace(/ (De|Da|Do|Das|Dos|E|Em|No|Na|Ao) /g, (m) => m.toLowerCase()).replace(/\b(Stc|Mgd|Rc|Bh|At|Ip|Uc|Sap)\b/g, (m) => m.toUpperCase());
+const iniciais = (nome) => String(nome || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
+const primeiro = (nome) => String(nome || '').split(/\s+/)[0];
+function dataBR(iso) { if (!iso) return '—'; const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso); }
+function dataHoraBR(iso) { if (!iso) return '—'; const d = new Date(iso); return isNaN(d) ? '—' : d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }); }
+function hojeISO() { const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' })); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function erroMsg(e) {
+  const m = e?.message || e?.error_description || String(e || 'Erro');
+  if (/Failed to fetch|NetworkError/i.test(m)) return 'Sem conexão com o servidor. Confira a internet e tente de novo.';
+  if (/JWT expired/i.test(m)) return 'Sua sessão expirou. Entre de novo.';
+  return m;
+}
+function toast(msg, tipo = 'ok') {
+  const t = document.createElement('div'); t.className = 'toast ' + tipo;
+  t.innerHTML = ic(tipo === 'erro' ? 'alert-circle' : 'circle-check') + esc(msg);
+  $('#toasts').appendChild(t); setTimeout(() => t.remove(), 3600);
+}
+async function copiar(texto) {
+  try { await navigator.clipboard.writeText(texto); return true; } catch {
+    const t = document.createElement('textarea'); t.value = texto; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch { /* sem cópia */ } t.remove(); return ok;
+  }
+}
+// números que sobem até o valor (animação dos indicadores)
+function contar(el) {
+  const alvo = Number(el.dataset.alvo || 0); const suf = el.dataset.suf || '';
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || alvo === 0) { el.textContent = fmtN(alvo) + suf; return; }
+  const t0 = performance.now(); const dur = 700;
+  const passo = (t) => { const p = Math.min(1, (t - t0) / dur); const v = Math.round(alvo * (1 - Math.pow(1 - p, 3))); el.textContent = fmtN(v) + suf; if (p < 1) requestAnimationFrame(passo); };
+  requestAnimationFrame(passo);
+}
+function animarNumeros(raiz = document) { $$('[data-alvo]', raiz).forEach(contar); }
+
+/* ---------- modal ---------- */
+function abrirModal({ titulo: tit, corpo, rodape = '', largo = false, icone = '' }) {
+  const raiz = $('#modal-raiz');
+  raiz.innerHTML = `<div class="fundo-modal"><div class="modal ${largo ? 'largo' : ''}" role="dialog" aria-modal="true">
+    <div class="modal-cab">${icone ? ic(icone, 'style="font-size:22px;color:var(--gold-dark)"') : ''}<h2>${esc(tit)}</h2><button class="icone-btn" data-fechar aria-label="Fechar">${ic('x')}</button></div>
+    <div class="modal-corpo">${corpo}</div>${rodape ? `<div class="modal-pe">${rodape}</div>` : ''}</div></div>`;
+  const fundo = $('.fundo-modal', raiz);
+  fundo.addEventListener('click', (e) => { if (e.target === fundo || e.target.closest('[data-fechar]')) fecharModal(); });
+  return $('.modal', raiz);
+}
+function fecharModal() { $('#modal-raiz').innerHTML = ''; }
+function confirmar(msg, { ok = 'Confirmar', perigo = false } = {}) {
+  return new Promise((res) => {
+    const m = abrirModal({ titulo: 'Confirmar', corpo: `<p>${msg}</p>`, rodape: `<button class="btn" data-n>Cancelar</button><button class="btn ${perigo ? 'btn-perigo' : 'btn-primario'}" data-s>${esc(ok)}</button>` });
+    $('[data-n]', m).onclick = () => { fecharModal(); res(false); };
+    $('[data-s]', m).onclick = () => { fecharModal(); res(true); };
+  });
+}
+function vazio(msg, icone = 'mood-empty') { return `<div class="vazio">${ic(icone)}${esc(msg)}</div>`; }
+
+/* ---------- gráficos ---------- */
+function destruirGraficos() { App.charts.forEach((c) => c.destroy()); App.charts = []; }
+function grafico(canvas, cfg) { const c = new Chart(canvas, cfg); App.charts.push(c); return c; }
+if (window.Chart) {
+  Chart.defaults.font.family = '"Segoe UI", Roboto, Arial, sans-serif';
+  Chart.defaults.font.size = 12;
+  Chart.defaults.color = '#4A5D73';
+  Chart.defaults.maintainAspectRatio = false;
+  Chart.defaults.plugins.legend.labels.boxWidth = 12;
+  Chart.defaults.plugins.legend.labels.boxHeight = 12;
+  Chart.defaults.plugins.legend.labels.usePointStyle = true;
+  Chart.defaults.plugins.legend.labels.pointStyle = 'rectRounded';
+  Chart.defaults.plugins.tooltip.backgroundColor = '#0B2238';
+  Chart.defaults.plugins.tooltip.padding = 10;
+  Chart.defaults.plugins.tooltip.cornerRadius = 8;
+  Chart.defaults.animation.duration = 700;
+}
+
+/* ---------- acesso ---------- */
+const nivelDe = (id) => App.sistemas.find((s) => s.id === id)?.nivel || null;
+const sistemaDe = (id) => App.sistemas.find((s) => s.id === id);
+const ehAdmin = () => !!App.eu?.admin;
+
+async function carregarSessao() {
+  const [eu, sis] = await Promise.all([sb.rpc('central_eu'), sb.rpc('central_meus_sistemas')]);
+  if (eu.error) throw eu.error;
+  if (sis.error) throw sis.error;
+  App.eu = eu.data; App.sistemas = sis.data || [];
+}
+
+/* ---------- login ---------- */
+const MARCA = () => CONFIG.LOGO_URL
+  ? `<img src="${esc(CONFIG.LOGO_URL)}" alt="">`
+  : `<div class="selo">${ic('bolt')}</div>`;
+
+function senhaInvalida(s) {
+  if ((s || '').length < 8) return 'A senha precisa ter pelo menos 8 caracteres.';
+  if (!/[A-Za-z]/.test(s) || !/\d/.test(s)) return 'Use letras e números na senha.';
+  return null;
+}
+
+function telaLogin(modo = 'entrar', aviso = '') {
+  destruirGraficos();
+  const arte = `<div class="login-arte"><div class="b1"></div><div class="b2"></div>
+    <div style="display:flex;align-items:center;gap:12px;position:relative" class="marca">${MARCA()}<div style="color:#fff">${esc(CONFIG.NOME)}<small style="color:#BFD6EE">${esc(CONFIG.SUBTITULO)}</small></div></div>
+    <div><h1>Todos os sistemas da <span>Manutenção</span> num lugar só.</h1>
+    <p>Um login para tudo. Cada pessoa vê os sistemas e as bases que foram liberados para ela.</p></div>
+    <div class="icones">${['message-report', 'gavel', 'repeat', 'calendar-check', 'checklist', 'clock-hour-4', 'shield-check', 'presentation-analytics']
+      .map((n, i) => `<div style="--i:${i}">${ic(n)}</div>`).join('')}</div></div>`;
+  let form;
+  if (modo === 'nova_senha') {
+    form = `<form class="login-card" id="f"><h2>${aviso === 'provisoria' ? 'Crie a sua senha' : 'Nova senha'}</h2>
+      <p>${aviso === 'provisoria' ? 'Seu acesso foi liberado com uma senha provisória. Escolha agora a sua: pelo menos 8 caracteres, com letras e números.' : 'Pelo menos 8 caracteres, com letras e números.'}</p>
+      <div id="msg"></div>
+      <div class="campo"><label>Nova senha</label><input class="input" type="password" name="s1" required minlength="8" autocomplete="new-password"></div>
+      <div class="campo"><label>Repita a senha</label><input class="input" type="password" name="s2" required minlength="8" autocomplete="new-password"></div>
+      <button class="btn btn-primario" type="submit">${ic('lock-check')} Salvar senha</button>
+      <div class="rodape-login"><button type="button" class="link-btn" id="sair">Sair</button></div></form>`;
+  } else if (modo === 'pedir') {
+    form = `<form class="login-card" id="f"><h2>Pedir acesso</h2><p>Escolha os sistemas. O administrador recebe o pedido e libera o seu login.</p>
+      <div id="msg"></div>
+      <div class="campo"><label>Nome completo</label><input class="input" name="nome" required maxlength="120" autocomplete="name"></div>
+      <div class="campo"><label>E-mail corporativo</label><input class="input" type="email" name="email" required placeholder="nome@${esc(CONFIG.DOMINIO_EMAIL)}" autocomplete="email"></div>
+      <div class="linha2"><div class="campo"><label>Base</label><select class="input" name="base"><option value="">—</option>${[...BASES, 'AT Sul', 'Gerência'].map((b) => `<option>${esc(b)}</option>`).join('')}</select></div>
+      <div class="campo"><label>Função</label><input class="input" name="funcao" maxlength="60" placeholder="Líder, controller…"></div></div>
+      <div class="campo"><label>Sistemas</label><div class="sist-lista" id="sist"><div class="small muted" style="padding:8px">Carregando…</div></div></div>
+      <div class="campo"><label>Mensagem (opcional)</label><input class="input" name="msg" maxlength="300" placeholder="Para que você precisa do acesso"></div>
+      <button class="btn btn-ouro" type="submit">${ic('send')} Enviar pedido</button>
+      <div class="rodape-login"><button type="button" class="link-btn" id="voltar">Já tenho acesso</button></div></form>`;
+  } else {
+    form = `<form class="login-card" id="f"><h2>Entrar</h2><p>Use o seu e-mail corporativo e a senha.</p>
+      <div id="msg">${aviso}</div>
+      <div class="campo"><label>E-mail</label><input class="input" type="email" name="email" required autocomplete="username" placeholder="nome@${esc(CONFIG.DOMINIO_EMAIL)}"></div>
+      <div class="campo"><label>Senha</label><input class="input" type="password" name="senha" required autocomplete="current-password"></div>
+      <button class="btn btn-primario" type="submit">${ic('login-2')} Entrar</button>
+      <div class="rodape-login">Ainda não tem acesso? <button type="button" class="link-btn" id="pedir">Pedir acesso</button><br>
+      <span class="small">Esqueceu a senha? Fale com o administrador da Central.</span></div></form>`;
+  }
+  $('#app').innerHTML = `<div class="login">${arte}<div class="login-lado">${form}</div></div>`;
+  const f = $('#f'); const caixa = $('#msg');
+  const erro = (m) => { caixa.innerHTML = `<div class="erro-box">${esc(m)}</div>`; };
+
+  if (modo === 'nova_senha') {
+    $('#sair').onclick = sair;
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const inval = senhaInvalida(f.s1.value); if (inval) return erro(inval);
+      if (f.s1.value !== f.s2.value) return erro('As senhas não conferem.');
+      const { error } = await sb.auth.updateUser({ password: f.s1.value });
+      if (error) return erro(/same.*password|different from the old/i.test(error.message) ? 'A nova senha precisa ser diferente da provisória.' : erroMsg(error));
+      await sb.rpc('central_senha_trocada');
+      toast('Senha salva.'); iniciar();
+    };
+  } else if (modo === 'pedir') {
+    $('#voltar').onclick = () => telaLogin();
+    sb.rpc('central_sistemas_publicos').then(({ data, error }) => {
+      $('#sist').innerHTML = error ? `<div class="erro-box">${esc(erroMsg(error))}</div>`
+        : (data || []).map((s) => `<label class="check"><input type="checkbox" value="${esc(s.id)}"> ${esc(s.nome)} <span class="small muted">· ${esc(s.secao)}</span></label>`).join('');
+    });
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const sist = $$('#sist input:checked').map((i) => i.value);
+      const btn = $('button[type=submit]', f); btn.disabled = true;
+      const { data, error } = await sb.rpc('central_solicitar', { p_nome: f.nome.value, p_email: f.email.value, p_base: f.base.value, p_funcao: f.funcao.value, p_sistemas: sist, p_mensagem: f.msg.value });
+      btn.disabled = false;
+      if (error) return erro(erroMsg(error));
+      telaLogin('entrar', `<div class="ok-box">${data === 'ja_pendente' ? 'Você já tem um pedido aguardando. Assim que for liberado, o administrador manda a sua senha provisória.' : 'Pedido enviado. Quando for liberado, você recebe a senha provisória do administrador.'}</div>`);
+    };
+  } else {
+    $('#pedir').onclick = () => telaLogin('pedir');
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = $('button[type=submit]', f); btn.disabled = true;
+      const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim().toLowerCase(), password: f.senha.value });
+      btn.disabled = false;
+      if (error) return erro(/Invalid login/i.test(error.message) ? 'E-mail ou senha incorretos.' : /banned/i.test(error.message) ? 'Seu acesso está bloqueado. Procure o administrador.' : erroMsg(error));
+      iniciar();
+    };
+  }
+}
+
+async function sair() {
+  // apaga as cópias guardadas neste navegador (outra pessoa pode usar o mesmo computador)
+  try { if (typeof idb !== 'undefined') await idb.limpar(); } catch { /* nada guardado */ }
+  await sb.auth.signOut(); App.eu = null; App.sistemas = []; if (typeof RC !== 'undefined') RC.dados = null; telaLogin();
+}
+
+function trocarSenha() {
+  const m = abrirModal({
+    titulo: 'Trocar senha', icone: 'lock',
+    corpo: `<div class="small muted" style="margin-bottom:10px">Vale para a Central e para o Painel de Gestão. Pelo menos 8 caracteres, com letras e números.</div>
+      <div class="campo"><label>Nova senha</label><input class="input" type="password" id="ns1"></div>
+      <div class="campo"><label>Repita a senha</label><input class="input" type="password" id="ns2"></div>`,
+    rodape: '<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="ns-ok">Salvar</button>',
+  });
+  $('#ns-ok', m).onclick = async () => {
+    const a = $('#ns1', m).value; const b = $('#ns2', m).value;
+    const inval = senhaInvalida(a); if (inval) return toast(inval, 'erro');
+    if (a !== b) return toast('As senhas não conferem.', 'erro');
+    const { error } = await sb.auth.updateUser({ password: a });
+    if (error) return toast(erroMsg(error), 'erro');
+    fecharModal(); toast('Senha alterada.');
+  };
+}
+
+/* ---------- topo e rotas ---------- */
+const Rotas = {};   // registradas por inicio.js, admin.js, rc.js: Rotas['rc'] = fn(alvo, partes)
+
+function montarTopo() {
+  const eu = App.eu;
+  $('#app').innerHTML = `<header class="topo"><div class="topo-in">
+      <div class="marca" id="ir-inicio">${MARCA()}<div>${esc(CONFIG.NOME)}<small>${esc(CONFIG.SUBTITULO)}</small></div></div>
+      <div class="trilha" id="trilha"></div>
+      <div class="topo-acoes">
+        ${eu.admin ? `<button class="icone-btn" id="bt-pedidos" title="Pedidos de acesso">${ic('user-plus')}<span class="bolinha hidden" id="n-pedidos"></span></button>
+        <button class="icone-btn" id="bt-adm" title="Administração">${ic('settings')}</button>` : ''}
+        <div style="position:relative"><div class="avatar" id="bt-eu" title="${esc(eu.nome)}">${esc(iniciais(eu.nome))}</div><div id="menu-eu"></div></div>
+      </div></div></header><main id="conteudo"></main>`;
+  $('#ir-inicio').onclick = () => { location.hash = '#/'; };
+  $('#bt-eu').onclick = (e) => {
+    e.stopPropagation();
+    const box = $('#menu-eu');
+    if (box.innerHTML) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="menu-pop"><div class="cab"><b>${esc(eu.nome)}</b><div class="small muted">${esc(eu.email)}</div></div>
+      <button id="m-senha">${ic('lock')} Trocar senha</button><button id="m-sair">${ic('logout')} Sair</button></div>`;
+    $('#m-senha').onclick = () => { box.innerHTML = ''; trocarSenha(); };
+    $('#m-sair').onclick = sair;
+  };
+  document.addEventListener('click', () => { const b = $('#menu-eu'); if (b) b.innerHTML = ''; const a = $('#menu-adm'); if (a) a.remove(); });
+  if (eu.admin) {
+    $('#bt-pedidos').onclick = () => { location.hash = '#/admin/pedidos'; };
+    $('#bt-adm').onclick = (e) => {
+      e.stopPropagation();
+      if ($('#menu-adm')) { $('#menu-adm').remove(); return; }
+      const pop = document.createElement('div'); pop.id = 'menu-adm'; pop.className = 'menu-pop'; pop.style.right = '50px'; pop.style.top = '56px'; pop.style.position = 'fixed';
+      pop.innerHTML = `<div class="cab"><b>Administração</b></div>
+        <a href="#/admin/pessoas">${ic('users')} Pessoas e acessos</a><a href="#/admin/pedidos">${ic('user-plus')} Pedidos de acesso</a><a href="#/admin/cards">${ic('layout-grid')} Cards da tela inicial</a>`;
+      document.body.appendChild(pop);
+    };
+    atualizarPedidos();
+  }
+}
+async function atualizarPedidos() {
+  if (!ehAdmin()) return;
+  const { data } = await sb.rpc('central_listar_pedidos');
+  App.pedidos = (data || []).length;
+  const b = $('#n-pedidos'); if (!b) return;
+  b.textContent = App.pedidos; b.classList.toggle('hidden', !App.pedidos);
+}
+function trilha(partes) {
+  $('#trilha').innerHTML = partes.length ? `${ic('chevron-right')}` + partes.map((p, i) => i === partes.length - 1 ? `<b>${esc(p)}</b>` : `<span>${esc(p)}</span>${ic('chevron-right')}`).join('') : '';
+}
+
+async function rotear() {
+  if (!App.eu) return;
+  const partes = location.hash.replace(/^#\/?/, '').split('?')[0].split('/').filter(Boolean);
+  const chave = partes[0] || '';
+  destruirGraficos(); fecharModal();
+  const alvo = $('#conteudo'); if (!alvo) return;
+  window.scrollTo(0, 0);
+  const fn = Rotas[chave] || Rotas[''];
+  App.rota = chave;
+  try {
+    alvo.classList.remove('pagina'); void alvo.offsetWidth; alvo.classList.add('pagina');
+    await fn(alvo, partes.slice(1));
+  } catch (e) {
+    console.error(e);
+    alvo.innerHTML = `<div class="card"><div class="erro-box" style="margin:0">Não carregou: ${esc(erroMsg(e))}</div></div>`;
+  }
+}
+
+async function iniciar() {
+  if (CONFIG.SUPABASE_URL.includes('COLE_AQUI') || CONFIG.SUPABASE_ANON_KEY.startsWith('COLE_AQUI')) {
+    $('#app').innerHTML = '<div class="tela-cheia"><div class="card" style="max-width:460px"><h3>Configuração pendente</h3><p>Abra <b>js/config.js</b> e cole o endereço e a chave anon public do projeto do Supabase (o mesmo do Banco de Horas).</p></div></div>';
+    return;
+  }
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) return telaLogin();
+  try { await carregarSessao(); } catch (e) { return telaLogin('entrar', `<div class="erro-box">${esc(erroMsg(e))}</div>`); }
+  if (!App.eu?.cadastrado) {
+    await sb.auth.signOut();
+    return telaLogin('entrar', '<div class="erro-box">Seu e-mail ainda não tem acesso à Central. Use "Pedir acesso".</div>');
+  }
+  if (App.eu.trocar_senha) return telaLogin('nova_senha', 'provisoria');
+  montarTopo();
+  rotear();
+}
+
+window.addEventListener('hashchange', rotear);
+window.addEventListener('DOMContentLoaded', iniciar);
