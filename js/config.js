@@ -4,8 +4,8 @@
 // Essa chave pode ficar aqui: ela é pública, quem protege os dados são as regras do banco.
 // NUNCA coloque a chave "service_role" / "secret" neste arquivo.
 window.CONFIG = {
-  SUPABASE_URL: 'https://COLE_AQUI_O_ID_DO_PROJETO.supabase.co',
-  SUPABASE_ANON_KEY: 'COLE_AQUI_A_CHAVE_ANON_PUBLIC',
+  SUPABASE_URL: 'https://bbhgtflzxzttvrvahzkm.supabase.co',
+  SUPABASE_ANON_KEY: 'sb_publishable_hh9DAmkC7wBr-yFiCJAe4Q_2erkIfO3',
   DOMINIO_EMAIL: 'equatorialenergia.com.br',
 
   NOME: 'Central de Manutenção',
