@@ -128,6 +128,11 @@ async function carregarAlertas() {
     if (data && el) el.innerHTML = data.atrasadas ? `<span class="alerta-c"><span class="dot"></span>${fmtN(data.atrasadas)} atrasada${data.atrasadas > 1 ? 's' : ''}</span>` : '<span class="tag t-ok">Nada atrasado</span>';
     App.rcResumo = data;
   }
+  if (nivelDe('juridico')) {
+    const { data } = await sb.rpc('jur_resumo');
+    const el = $('#alerta-juridico');
+    if (data && el) el.innerHTML = data.vencidos ? `<span class="alerta-c" title="Multa em aberto: R$ ${Math.round(data.multa).toLocaleString('pt-BR')}"><span class="dot"></span>${fmtN(data.vencidos)} vencido${data.vencidos > 1 ? 's' : ''}</span>` : '<span class="tag t-ok">Nada vencido</span>';
+  }
 }
 async function chipsHero() {
   const box = $('#chips-hero'); if (!box) return;

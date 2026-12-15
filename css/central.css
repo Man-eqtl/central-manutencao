@@ -254,3 +254,64 @@ tr.sel td { background: #EEF5FD !important; }
   .g4, .g5 { grid-template-columns: 1fr 1fr; } .kpi .val { font-size: 24px; } .linha2 { grid-template-columns: 1fr; }
   .barra-h { grid-template-columns: 100px 1fr 44px; }
 }
+
+/* ---------- jurídico: ranking por base ---------- */
+.bases-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+.bcard { background: #fff; border-radius: var(--radius); border: 1px solid var(--line-2); box-shadow: var(--shadow); overflow: hidden; cursor: pointer; transition: transform .3s var(--ease), box-shadow .3s var(--ease); display: flex; flex-direction: column; }
+.bcard:hover { transform: translateY(-4px); box-shadow: var(--shadow-up); }
+.bcard .top { background: linear-gradient(120deg, var(--navy-3), #24577F); color: #fff; padding: 12px 16px; display: flex; gap: 12px; align-items: center; }
+.bcard .rk { width: 32px; height: 32px; border-radius: 50%; background: var(--gold); color: var(--navy-2); font-weight: 800; display: grid; place-items: center; flex: none; }
+.bcard .nm { font-weight: 700; font-size: 16px; line-height: 1.15; }
+.bcard .rs { font-size: 12px; color: #C9DAEB; margin-top: 2px; }
+.bcard .corpo { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.bcard .nums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.bcard .nums .mt { grid-column: span 2; display: flex; justify-content: space-between; align-items: baseline; }
+.bcard .nums div { background: var(--surface-2); border-radius: 10px; padding: 8px 10px; }
+.bcard .nums b { display: block; font-size: 22px; line-height: 1.1; white-space: nowrap; }
+.bcard .nums b.m { font-size: 17px; }
+.bcard .nums span { font-size: 10.5px; color: var(--ink-3); font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.pilha { display: flex; height: 10px; border-radius: 6px; overflow: hidden; background: #EEF1F5; gap: 2px; }
+.pilha > div { height: 100%; }
+tr.det > td { background: #FAFCFE; white-space: normal; padding: 14px 16px; }
+.det-grade { display: grid; grid-template-columns: 2fr 1fr; gap: 18px; position: sticky; left: 0; max-width: min(calc(100vw - 110px), 1400px); }
+.det-grade .f { margin-bottom: 7px; color: var(--ink-2); font-size: 12.5px; } .det-grade .f b { color: var(--ink); }
+.comp-box { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.comp-box h4 { margin: 0 0 8px; font-size: 13px; color: var(--navy); }
+.comp-box .hist { font-size: 11.5px; color: var(--ink-3); margin-top: 8px; max-height: 110px; overflow: auto; }
+.msg { width: 100%; min-height: 240px; font-family: Consolas, "Cascadia Mono", monospace; font-size: 12.5px; line-height: 1.45; border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: #FAFCFE; resize: vertical; }
+@media (max-width: 1100px) { .det-grade { grid-template-columns: 1fr; } }
+
+.top-list { display: flex; flex-direction: column; gap: 4px; }
+.top-item { display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; align-items: center; padding: 8px 6px; border-radius: 10px; cursor: pointer; transition: background .2s; }
+.top-item:hover { background: var(--surface-2); }
+.top-item .rk { width: 26px; height: 26px; border-radius: 50%; background: var(--navy); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.top-item .t { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top-item .s { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.top-item .v { font-weight: 800; color: var(--bad); white-space: nowrap; }
+
+/* ---------- jurídico: escolha do tipo (pareceres x obrigações) ---------- */
+.jtipos { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 4px 0 14px; }
+.jtipo { --tc: var(--navy); --tf: #fff; display: grid; grid-template-columns: 52px 1fr auto; gap: 14px; align-items: center; text-align: left; font: inherit; color: var(--ink);
+  background: #fff; border: 1.5px solid var(--line); border-radius: var(--radius); padding: 14px 18px; cursor: pointer; opacity: .72; transition: all .25s var(--ease); position: relative; overflow: hidden; }
+.jtipo:hover { opacity: 1; border-color: var(--tc); transform: translateY(-2px); }
+.jtipo.on { opacity: 1; background: var(--tf); border: 2px solid var(--tc); box-shadow: 0 8px 22px -12px var(--tc); }
+.jtipo.on::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; background: var(--tc); }
+.jtipo .ico { width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; background: var(--tc); color: #fff; font-size: 26px; }
+.jtipo:not(.on) .ico { background: #E9EEF4; color: var(--tc); }
+.jtipo .nm { font-weight: 800; font-size: 17px; color: var(--tc); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.jtipo .ver { font-size: 11px; font-weight: 700; background: var(--tc); color: #fff; border-radius: 20px; padding: 2px 9px; display: inline-flex; gap: 4px; align-items: center; text-transform: uppercase; letter-spacing: .04em; }
+.jtipo .ds { font-size: 12.5px; color: var(--ink-3); margin-top: 3px; }
+.jtipo .nums { display: flex; gap: 18px; }
+.jtipo .nums div { display: flex; flex-direction: column; align-items: flex-end; }
+.jtipo .nums b { font-size: 22px; line-height: 1.1; white-space: nowrap; }
+.jtipo .nums b.v { color: var(--bad); }
+.jtipo .nums span { font-size: 11px; color: var(--ink-3); white-space: nowrap; }
+#j-corpo .secao-titulo .ti:first-child { color: var(--tc); }
+.abas[style*="--tc"] .aba.on { color: var(--tc); }
+.abas[style*="--tc"] .aba.on::after { background: var(--tc); }
+.nota-topo { background: var(--surface-2); border-radius: 10px; padding: 8px 12px; font-size: 12.5px; color: var(--ink-2); margin-bottom: 8px; }
+table.t-rank td, table.t-rank th { padding: 8px 10px; }
+table.t-rank td { vertical-align: middle; }
+.mini-barra { height: 4px; background: #F2E3E1; border-radius: 3px; margin-top: 4px; margin-left: auto; width: 110px; overflow: hidden; }
+.mini-barra div { height: 100%; background: var(--bad); border-radius: 3px; }
+@media (max-width: 1100px) { .jtipos { grid-template-columns: 1fr; } .jtipo { grid-template-columns: 44px 1fr; } .jtipo .nums { grid-column: span 2; justify-content: flex-start; } .jtipo .nums div { align-items: flex-start; } }
