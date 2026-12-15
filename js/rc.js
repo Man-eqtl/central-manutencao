@@ -99,17 +99,17 @@ function opcoes(lista, campo) { return [...new Set(lista.map((n) => n[campo]).fi
 
 function filtrosHTML(campos = ['controller', 'base', 'status', 'prazo', 'grupo', 'mes', 'ano']) {
   const d = RC.dados; const f = RC.f;
-  const sel = (id, rot, ops, val, todos = 'Todos') => `<div class="campo"><label>${rot}</label><select class="input" data-f="${id}"><option value="">${todos}</option>${ops.map(([v, t]) => `<option value="${esc(v)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>`;
+  const sel = (id, rot, ops, val, todos = 'Todos') => `<div class="campo"><label>${rot}</label><select class="input ${val ? 'ativo' : ''}" data-f="${id}"><option value="">${todos}</option>${ops.map(([v, t]) => `<option value="${esc(v)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>`;
   const m = {
     controller: sel('controller', 'Controller', opcoes(d, 'controller').map((x) => [x, titulo(x)]), f.controller),
     base: sel('base', 'Base', opcoes(d, 'base').map((x) => [x, x]), f.base, 'Todas'),
     status: sel('status', 'Status da nota', [['abertas', 'Abertas (ATIV)'], ['FINL', 'Finalizadas (FINL)'], ['CANC', 'Canceladas (CANC)']], f.status, 'Todas'),
-    prazo: sel('prazo', 'Situação do prazo', ST_ORDEM.map((x) => [x, x]), f.prazo),
-    grupo: sel('grupo', 'Grupo de tipo', [...opcoes(d, 'tipo_grupo').map((x) => [x, x]), ['Sem tipo', 'Sem tipo']], f.grupo),
+    prazo: sel('prazo', 'Prazo', ST_ORDEM.map((x) => [x, x]), f.prazo),
+    grupo: sel('grupo', 'Tipo', [...opcoes(d, 'tipo_grupo').map((x) => [x, x]), ['Sem tipo', 'Sem tipo']], f.grupo),
     mes: sel('mes', 'Mês da resposta', opcoes(d, 'mes_resp').reverse().map((x) => [x, mesNome(x)]), f.mes),
-    ano: sel('ano', 'Ano da nota', opcoes(d, 'ano').reverse().map((x) => [x, x]), f.ano),
+    ano: sel('ano', 'Ano', opcoes(d, 'ano').reverse().map((x) => [x, x]), f.ano),
   };
-  return `<div class="filtros">${campos.map((c) => m[c]).join('')}<button class="btn btn-mini" id="limpar" style="margin-left:auto">${ic('filter-off')} Limpar</button></div>`;
+  return `<div class="filtros">${campos.map((c) => m[c]).join('')}<button class="btn limpar" id="limpar" title="Limpar filtros">${ic('filter-off')}</button></div>`;
 }
 function ligarFiltros(raiz, redesenhar) {
   $$('[data-f]', raiz).forEach((s) => { s.onchange = () => { RC.f[s.dataset.f] = s.value; RC.tab.pag = 0; redesenhar(); }; });
@@ -170,10 +170,12 @@ function contarPor(lista, campo) { const m = {}; lista.forEach((n) => { const k 
 async function rcGeral(corpo) {
   const desenhar = () => {
     destruirGraficos();
-    const F0 = filtrar(RC.dados, { semStatus: true }); const F = filtrar(RC.dados);
-    const abertas = F0.filter((n) => n.aberta);
+    // todos os indicadores e gráficos obedecem a todos os filtros;
+    // só o "% respondidas no prazo" ignora o status/prazo (senão, com "Abertas", ficaria sempre vazio)
+    const F = filtrar(RC.dados);
+    const abertas = F.filter((n) => n.aberta);
     const atras = abertas.filter((n) => n.status_rc === 'Atrasada');
-    const fech = F0.filter((n) => !n.aberta);
+    const fech = filtrar(RC.dados, { semStatus: true }).filter((n) => !n.aberta);
     const noPrazo = fech.filter((n) => n.status_rc === 'Respondida no prazo').length;
     const vence2 = abertas.filter((n) => n.dias_restantes != null && n.dias_restantes >= 0 && n.dias_restantes <= 2).length;
     const semTipo = abertas.filter((n) => !n.tipo).length;
@@ -182,13 +184,13 @@ async function rcGeral(corpo) {
       <div class="grade g5">
         ${kpi('Atrasadas', 'alert-triangle', atras.length, atras.length ? `a mais antiga venceu há ${fmtN(maisVelha)} dias` : 'nenhuma vencida', atras.length ? 'bad' : 'ok')}
         ${kpi('Pendentes no prazo', 'hourglass', abertas.length - atras.length, `${fmtN(vence2)} vencem em até 2 dias`, vence2 ? 'warn' : '')}
-        ${kpi('Respondidas no prazo', 'circle-check', fech.length ? Math.round((100 * noPrazo) / fech.length) : 0, `${fmtN(noPrazo)} de ${fmtN(fech.length)} respondidas`, 'navy', '%')}
+        ${kpi('Respondidas no prazo', 'circle-check', fech.length ? Math.round((100 * noPrazo) / fech.length) : 0, `${fmtN(noPrazo)} de ${fmtN(fech.length)} respondidas (histórico)`, 'navy', '%')}
         ${kpi('Sem tipo', 'tag', semTipo, 'abertas sem tipo de reclamação', semTipo ? 'warn' : 'ok')}
-        ${kpi('Total no filtro', 'list-numbers', F.length, `${fmtN(F0.length)} notas no período/base escolhidos`)}
+        ${kpi('Notas no filtro', 'list-numbers', F.length, `${fmtN(abertas.length)} abertas · ${fmtN(F.length - abertas.length)} fechadas`)}
       </div>
       <div class="grade g2" style="margin-top:14px">
-        <div class="card entra"><h3>Abertas por controller</h3><div class="cap">Atrasadas e pendentes no prazo de cada controller</div><div class="graf"><canvas id="g1"></canvas></div></div>
-        <div class="card entra"><h3>Notas por base</h3><div class="cap">Situação do prazo das notas filtradas</div><div class="graf"><canvas id="g2"></canvas></div></div>
+        <div class="card entra"><h3>Notas por controller</h3><div class="cap">Situação do prazo das notas filtradas, por controller</div><div class="graf"><canvas id="g1"></canvas></div></div>
+        <div class="card entra"><h3>Notas por base</h3><div class="cap">Situação do prazo das notas filtradas, por base</div><div class="graf"><canvas id="g2"></canvas></div></div>
       </div>
       <div class="grade g21" style="margin-top:14px">
         <div class="card entra"><h3>Tipo de reclamação</h3><div class="cap">Os 12 tipos com mais notas no filtro</div><div class="graf alto"><canvas id="g3"></canvas></div></div>
@@ -199,14 +201,13 @@ async function rcGeral(corpo) {
         <div class="card entra"><h3>Notas por regional</h3><div class="cap">Regional Floriano x Regional Picos</div><div class="graf baixo"><canvas id="g6"></canvas></div></div>
       </div>`;
     ligarFiltros(corpo, desenhar); animarNumeros(corpo);
-    // 1. controllers
-    const ctr = opcoes(abertas, 'controller').sort((a, b) => abertas.filter((n) => n.controller === b).length - abertas.filter((n) => n.controller === a).length);
-    barrasEmpilhadas($('#g1'), ctr.map(titulo), [
-      { nome: 'Atrasada', cor: ST_COR.Atrasada, dados: ctr.map((c) => atras.filter((n) => n.controller === c).length) },
-      { nome: 'Pendente no prazo', cor: ST_COR['Pendente no prazo'], dados: ctr.map((c) => abertas.filter((n) => n.controller === c && n.status_rc !== 'Atrasada').length) }], { horizontal: true });
+    // 1. controllers (empilhado pela situação do prazo, como no BI)
+    const ctr = opcoes(F, 'controller').sort((a, b) => F.filter((n) => n.controller === b).length - F.filter((n) => n.controller === a).length);
+    const stUsados = ST_ORDEM.filter((st) => F.some((n) => n.status_rc === st));
+    barrasEmpilhadas($('#g1'), ctr.map(titulo), stUsados.map((st) => ({ nome: st, cor: ST_COR[st], dados: ctr.map((c) => F.filter((n) => n.controller === c && n.status_rc === st).length) })), { horizontal: true });
     // 2. bases
     const bs = BASES.filter((b) => F.some((n) => n.base === b)).concat(F.some((n) => n.base === 'Sem base') ? ['Sem base'] : []);
-    barrasEmpilhadas($('#g2'), bs, ST_ORDEM.map((st) => ({ nome: st, cor: ST_COR[st], dados: bs.map((b) => F.filter((n) => n.base === b && n.status_rc === st).length) })));
+    barrasEmpilhadas($('#g2'), bs, ST_ORDEM.filter((st) => F.some((n) => n.status_rc === st)).map((st) => ({ nome: st, cor: ST_COR[st], dados: bs.map((b) => F.filter((n) => n.base === b && n.status_rc === st).length) })));
     // 3. tipos
     const tp = contarPor(F, (n) => n.tipo || 'Sem tipo'); const tk = Object.keys(tp).sort((a, b) => tp[b] - tp[a]).slice(0, 12);
     grafico($('#g3'), { type: 'bar', data: { labels: tk.map((t) => titulo(t).slice(0, 34)), datasets: [{ label: 'Notas', data: tk.map((t) => tp[t]), backgroundColor: tk.map((t) => t === 'Sem tipo' ? '#B8C3CF' : '#123552'), borderRadius: 4, maxBarThickness: 22 }] },
@@ -400,7 +401,7 @@ function detalheNota(n, depois) {
   const pode = rcPodeBase(n.base);
   const m = abrirModal({
     titulo: 'Nota ' + n.nota, icone: 'file-description', largo: true,
-    corpo: `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${stBadge(n)}<span class="tag t-gray">${esc(n.status || '')}</span><span class="tag t-blue">${esc(n.base)}</span><span class="tag t-gold">${esc(titulo(n.controller))}</span></div>
+    corpo: `${n.fechada_auto ? `<div class="ok-box" style="background:var(--gold-soft);color:#8A6216">${ic('info-circle')} Finalizada pela Central: a nota não veio mais no export. O fim da avaria é o último dia útil antes da carga em que ela sumiu.</div>` : ''}<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">${stBadge(n)}<span class="tag t-gray">${esc(n.status || '')}${n.fechada_auto ? ' · automática' : ''}</span><span class="tag t-blue">${esc(n.base)}</span><span class="tag t-gold">${esc(titulo(n.controller))}</span></div>
       <div class="grade g3" style="gap:8px 18px">${F('Cliente', esc(n.cliente))}${F('Instalação', esc(n.instalacao))}${F('Conta contrato', esc(n.conta_contrato))}
       ${F('Cidade', esc(titulo(n.cidade)))}${F('Bairro', esc(titulo(n.bairro)))}${F('Rua', esc(titulo(n.rua)))}
       ${F('Ponto de referência', esc(n.ponto_ref))}${F('Área', esc(titulo(n.area)))}${F('Regional', esc(n.regional))}
@@ -520,11 +521,21 @@ async function rcImportar(corpo) {
     const existentes = new Set(RC.dados.map((n) => n.nota));
     const novas = r.filter((x) => !existentes.has(x.nota)).length;
     const st = contarPor(r, 'status');
+    // o export traz todas as abertas: a que está aberta aqui e não veio no arquivo foi finalizada
+    const noArquivo = new Set(r.map((x) => x.nota));
+    const ausentes = RC.dados.filter((n) => n.aberta && !noArquivo.has(n.nota));
+    const abertasAqui = RC.dados.filter((n) => n.aberta).length;
+    const suspeito = ausentes.length > 10 && ausentes.length > abertasAqui * 0.4;
     const datas = r.map((x) => x.criada_em).filter(Boolean).sort();
     box.innerHTML = `<div class="card entra"><h3>${ic('file-spreadsheet')} ${esc(arquivo.name)}</h3>
       ${ach.notas ? `<div class="passos"><div><b>${fmtN(r.length)}</b>notas na aba ${esc(ach.notas.aba)}</div><div><b>${fmtN(novas)}</b>novas</div><div><b>${fmtN(r.length - novas)}</b>já existentes (atualizam)</div></div>
       <div class="small muted">Status: ${Object.entries(st).map(([k, v]) => `${esc(k)} ${v}`).join(' · ')} · criadas de ${dataBR(datas[0])} a ${dataBR(datas[datas.length - 1])}${ach.notas.temTipo ? ' · traz o tipo de reclamação (base antiga)' : ''}</div>
       ${ach.notas.faltando.length ? `<div class="small" style="color:var(--warn);margin-top:6px">Colunas não encontradas (ficam vazias): ${esc(ach.notas.faltando.join(', '))}</div>` : ''}` : ''}
+      ${r.length && ausentes.length ? `<div class="card" style="box-shadow:none;background:${suspeito ? 'var(--bad-soft)' : 'var(--gold-soft)'};border-color:transparent;margin-top:10px;padding:12px 14px">
+        <label class="check" style="padding:0"><input type="checkbox" id="cfechar" ${ach.notas.temTipo || suspeito ? '' : 'checked'}> <b>Finalizar ${fmtN(ausentes.length)} nota${ausentes.length > 1 ? 's' : ''} que estava${ausentes.length > 1 ? 'm' : ''} aberta${ausentes.length > 1 ? 's' : ''} e não ${ausentes.length > 1 ? 'vieram' : 'veio'} no arquivo</b></label>
+        <div class="small" style="margin:4px 0 0 24px">O export traz todas as notas abertas; a que sumiu foi finalizada no SAP. Fica FINL com o fim da avaria no último dia útil (${dataBR(RC.cfg.dia_util_anterior)}), a não ser que a nota já tenha a data de finalização do SAP. Se ela aparecer aberta num próximo export, volta a valer o que vier do SAP.
+        ${suspeito ? '<br><b style="color:var(--bad)">Atenção: é muita nota. Confira se o arquivo não saiu filtrado (por base ou período) antes de marcar.</b>' : ''}
+        <details style="margin-top:6px"><summary class="link-btn" style="cursor:pointer">Ver as notas</summary><div style="max-height:160px;overflow:auto;margin-top:6px">${ausentes.map((n) => `${esc(n.nota)} · ${esc(n.base)} · ${esc(titulo(n.cidade || ''))} · prazo ${dataBR(n.prazo)}`).join('<br>')}</div></details></div></div>` : ''}
       ${ach.municipios ? `<label class="check" style="margin-top:8px"><input type="checkbox" id="cmun" checked> Atualizar também município → base (${fmtN(ach.municipios.rows.length)} municípios da aba ${esc(ach.municipios.aba)})</label>` : ''}
       <div id="prog" class="small muted" style="margin-top:10px"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn" id="cancelar">Cancelar</button><button class="btn btn-primario" id="subir">${ic('cloud-upload')} Subir base</button></div></div>`;
@@ -543,8 +554,14 @@ async function rcImportar(corpo) {
           if (error) throw error;
           for (const k in tot) tot[k] += data[k] || 0;
         }
+        if (r.length && ausentes.length && $('#cfechar')?.checked) {
+          prog.textContent = 'Finalizando as notas que não vieram no arquivo…';
+          const { data, error } = await sb.rpc('rc_fechar_ausentes', { p_notas: r.map((x) => x.nota) });
+          if (error) throw error;
+          tot.finalizadas += data.fechadas; tot.fechadas_auto = data.fechadas;
+        }
         if (r.length) await sb.rpc('rc_registrar_carga', { p_arquivo: arquivo.name, p_fonte: ach.notas.temTipo ? 'base antiga' : 'export', p_linhas: tot.linhas, p_novas: tot.novas, p_atual: tot.atualizadas, p_fin: tot.finalizadas });
-        box.innerHTML = `<div class="ok-box entra" style="font-size:14px">${ic('circle-check')} Base atualizada: <b>${fmtN(tot.novas)}</b> notas novas, <b>${fmtN(tot.atualizadas)}</b> atualizadas, <b>${fmtN(tot.finalizadas)}</b> finalizadas desde a última carga${tot.com_tipo ? `, ${fmtN(tot.com_tipo)} com tipo vindo da base` : ''}.</div>`;
+        box.innerHTML = `<div class="ok-box entra" style="font-size:14px">${ic('circle-check')} Base atualizada: <b>${fmtN(tot.novas)}</b> notas novas, <b>${fmtN(tot.atualizadas)}</b> atualizadas, <b>${fmtN(tot.finalizadas)}</b> finalizadas desde a última carga${tot.fechadas_auto ? ` (${fmtN(tot.fechadas_auto)} porque não vieram no arquivo)` : ''}${tot.com_tipo ? `, ${fmtN(tot.com_tipo)} com tipo vindo da base` : ''}.</div>`;
         RC.dados = null; await rcCarregar(true); App.rcResumo = null;
       } catch (e) { prog.innerHTML = `<div class="erro-box">${esc(erroMsg(e))}</div>`; $('#subir').disabled = false; }
     };
