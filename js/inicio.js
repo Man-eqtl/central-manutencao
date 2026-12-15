@@ -3,7 +3,7 @@
    ===================================================================== */
 'use strict';
 
-const ICONE_SECAO = { 'Operação da rede': 'bolt', 'Pessoas e rotina': 'users', 'Segurança': 'shield-check', 'Gestão e indicadores': 'chart-bar', 'Outros sistemas': 'apps' };
+const ICONE_SECAO = { 'Relacionamento com Cliente': 'heart-handshake', 'Operação da rede': 'bolt', 'Pessoas e rotina': 'users', 'Segurança': 'shield-check', 'Gestão e indicadores': 'chart-bar', 'Outros sistemas': 'apps' };
 
 function saudacao() {
   const h = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hour12: false }));
@@ -31,7 +31,7 @@ function cartaoHTML(s, i) {
   else {
     const bases = s.bases && s.bases.length ? ' · ' + s.bases.join(', ') : '';
     pe = `<span class="tag ${s.nivel === 'admin' ? 't-gold' : s.nivel === 'editar' ? 't-blue' : 't-ok'}">${NIVEL_NOME[s.nivel] || 'Ver'}${esc(bases)}</span><span id="alerta-${esc(s.id)}"></span>
-      <span class="ir">${ic(s.tipo === 'link' ? 'external-link' : 'arrow-right')}</span>`;
+      <span class="ir">${ic(s.opcoes?.length ? 'arrows-split-2' : s.tipo === 'link' ? 'external-link' : 'arrow-right')}</span>`;
   }
   return `<div class="cartao entra ${est === 'bloqueado' ? 'bloqueado' : ''} ${est === 'embreve' ? 'embreve' : ''}" style="--i:${i};--cor:${esc(cor)}" data-id="${esc(s.id)}" tabindex="0">
     ${est === 'embreve' ? '<div class="fita">EM BREVE</div>' : ''}${est === 'bloqueado' ? `<span class="cadeado">${ic('lock')}</span>` : ''}
@@ -97,10 +97,26 @@ function abrirSistema(s) {
   const est = estadoCard(s);
   if (est === 'embreve') { if (ehAdmin()) location.hash = '#/admin/cards?' + s.id; return; }
   if (est === 'bloqueado') return;
+  if (s.opcoes?.length) { escolherDestino(s); return; }
   const url = linkDo(s);
   if (s.tipo === 'interno') location.hash = url.startsWith('#') ? url : '#/' + s.id;
   else if (s.tipo === 'portal') location.href = url;
   else window.open(url, '_blank', 'noopener');
+}
+
+// card com mais de um destino (ex.: Reincidências → painel ou bot do Telegram)
+function escolherDestino(s) {
+  const m = abrirModal({
+    titulo: s.nome, icone: s.icone || 'apps',
+    corpo: `<p class="muted" style="margin-top:0">Para onde você quer ir?</p>
+      <div class="destinos">${s.opcoes.map((o, i) => `<button class="destino" data-i="${i}" style="--cor:${esc(o.cor || s.cor || '#2A6BB0')}">
+        ${o.logo_url ? `<span class="ico img"><img src="${esc(o.logo_url)}" alt="" onerror="this.parentNode.classList.remove('img');this.parentNode.innerHTML='<i class=&quot;ti ti-${esc(o.icone || 'apps')}&quot;></i>'"></span>` : `<span class="ico ${o.icone === 'brand-telegram' ? 'redondo' : ''}">${ic(o.icone || 'external-link')}</span>`}<span class="txt"><b>${esc(o.nome)}</b><span>${esc(o.descricao || '')}</span></span><span class="seta">${ic('external-link')}</span></button>`).join('')}</div>`,
+  });
+  $('.destinos', m).onclick = (e) => {
+    const b = e.target.closest('[data-i]'); if (!b) return;
+    const o = s.opcoes[Number(b.dataset.i)];
+    if (o?.url) { window.open(o.url, '_blank', 'noopener'); fecharModal(); }
+  };
 }
 
 function pedirAcesso(id) {

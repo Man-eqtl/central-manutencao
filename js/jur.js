@@ -123,12 +123,13 @@ Rotas.jur = async function jur(alvo, partes) {
   let aba = partes[0] || 'geral';
   if (aba === 'par' || aba === 'of') { JUR.tipo = aba; aba = 'fila'; }
   if (aba === 'pessoa' && !JUR.pessoa) aba = 'bases';
+  if (aba !== 'pessoa') JUR.pessoa = null;
   const s = sistemaDe('juridico');
   alvo.innerHTML = `<div class="esqueleto" style="height:90px;margin-bottom:16px"></div><div class="grade g2">${'<div class="esqueleto" style="height:120px"></div>'.repeat(2)}</div>`;
   await jurCarregar(partes[1] === 'recarregar');
   const t = T(); const mv = jM(jVis());
   const analise = !['importar', 'config'].includes(aba);
-  const abas = [['geral', 'layout-dashboard', 'Visão geral'], ['bases', 'building-community', 'Bases e responsáveis'], ...(JUR.pessoa ? [['pessoa', 'user', primeiro(JUR.pessoa)]] : []),
+  const abas = [['geral', 'layout-dashboard', 'Visão geral'], ['bases', 'building-community', 'Bases e responsáveis'], ...(JUR.pessoa ? [['pessoa', 'user', 'Responsável: ' + primeiro(JUR.pessoa)]] : []),
     ['fila', 'list-details', 'Fila de ' + t.varios, mv.venc], ['evolucao', 'chart-line', 'Evolução'],
     ...(jAdmin() ? [['importar', 'cloud-upload', 'Atualizar bases'], ['config', 'adjustments', 'Configurar']] : [])];
   trilha([s?.nome || 'Pareceres e obrigações de fazer', ...(analise ? [t.nome] : []), abas.find((a) => a[0] === aba)?.[2] || '']);
@@ -141,9 +142,9 @@ Rotas.jur = async function jur(alvo, partes) {
         <button class="btn btn-mini" id="jrec" title="Baixa tudo do banco de novo">${ic('refresh')}</button>
         <span class="tag ${jAdmin() ? 't-gold' : jNivel() === 'editar' ? 't-blue' : 't-ok'}">${NIVEL_NOME[jNivel()]}${JUR.info.bases ? ' · ' + esc(JUR.info.bases.join(', ')) : ''}</span></div></div>
     ${analise && JUR.itens.length ? cartoesTipo() : ''}
-    <div class="abas" style="--tc:${analise ? t.cor : 'var(--navy)'}">${abas.map(([k, i, n, b]) => `<button class="aba ${k === aba ? 'on' : ''}" data-a="${k}">${ic(i)} ${esc(n)}${b ? ` <span class="n">${b}</span>` : ''}</button>`).join('')}</div>
+    <div class="abas" style="--tc:${analise ? t.cor : 'var(--navy)'}">${abas.map(([k, i, n, b]) => `<button class="aba ${k === aba ? 'on' : ''}" data-a="${k}">${ic(i)} ${esc(n)}${b ? ` <span class="n">${b}</span>` : ''}${k === 'pessoa' ? `<span class="fechar-aba" data-fechar title="Fechar e voltar">${ic('x')}</span>` : ''}</button>`).join('')}</div>
     <div id="j-corpo" style="--tc:${t.cor};--tf:${t.fundo}"></div>`;
-  $('.abas', alvo).onclick = (e) => { const b = e.target.closest('[data-a]'); if (b) location.hash = '#/jur/' + b.dataset.a; };
+  $('.abas', alvo).onclick = (e) => { if (e.target.closest('[data-fechar]')) { fecharPessoa(); return; } const b = e.target.closest('[data-a]'); if (b) location.hash = '#/jur/' + b.dataset.a; };
   $('.jtipos', alvo)?.addEventListener('click', (e) => {
     const b = e.target.closest('[data-tipo]'); if (!b || b.dataset.tipo === JUR.tipo) return;
     JUR.tipo = b.dataset.tipo; try { localStorage.setItem('jur:tipo', JUR.tipo); } catch (er) { /* ok */ }
@@ -224,7 +225,9 @@ function resumoBasesJ() {
   return [...BASES, 'Sem base'].map((b) => { const l = jDoTipo(JUR.itens).filter((x) => x.base === b); return { b, resp: BASES.includes(b) ? respDe(b) : 'Sem responsável', apoio: JUR.info.responsaveis?.[b]?.apoio || '', m: jM(l) }; })
     .filter((x) => x.m.pend || x.b !== 'Sem base').sort((a, b) => (a.b === 'Sem base') - (b.b === 'Sem base') || b.m.venc - a.m.venc || b.m.multa - a.m.multa);
 }
-function abrirPessoa(nome) { JUR.pessoa = nome; JUR.t.pessoa.pag = 0; location.hash = '#/jur/pessoa'; }
+// a aba do responsável é temporária: some ao voltar ou ao trocar de aba
+function abrirPessoa(nome) { JUR.voltar = (location.hash.split('/')[2] || 'bases').replace('pessoa', 'bases'); JUR.pessoa = nome; JUR.t.pessoa.pag = 0; JUR.t.pessoa.abertos.clear(); location.hash = '#/jur/pessoa'; }
+function fecharPessoa() { JUR.pessoa = null; location.hash = '#/jur/' + (JUR.voltar || 'bases'); }
 async function jBases(corpo) {
   const t = T(); const of = JUR.tipo === 'of'; const rb = resumoBasesJ();
   const g = {}; jDoTipo(JUR.itens).forEach((x) => (g[x.resp] ||= []).push(x));
@@ -316,7 +319,7 @@ async function jPessoa(corpo) {
   const nome = JUR.pessoa; const todos = JUR.itens.filter((x) => x.resp === nome); const l = jDoTipo(todos); const m = jM(l); const ct = contatoDe(nome);
   corpo.innerHTML = `<div class="card entra"><div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><div class="avatar" style="width:54px;height:54px;font-size:19px">${esc(iniciais(nome))}</div>
       <div><h2 style="margin:0;color:var(--navy)">${esc(nome)}</h2><div class="small muted">${ct.bases.length ? 'Responsável pela base ' + esc(ct.bases.join(', ')) : 'Itens sem base definida'}${ct.apoio ? ' · apoio: ' + esc(ct.apoio) : ''}${ct.whats ? ' · WhatsApp ' + esc(ct.whats) : ''}${ct.email ? ' · ' + esc(ct.email) : ''}</div></div>
-      <button class="btn btn-mini" style="margin-left:auto" onclick="location.hash='#/jur/bases'">${ic('arrow-left')} Ranking</button></div></div>
+      <button class="btn" id="jvoltar" style="margin-left:auto">${ic('arrow-left')} Voltar para ${esc({ bases: 'Bases e responsáveis', geral: 'Visão geral', fila: 'a fila', evolucao: 'Evolução' }[JUR.voltar] || 'Bases e responsáveis')}</button></div></div>
     ${secao(t.icone, `${t.nome} de ${primeiro(nome)}`)}
     <div class="grade g4">${kpiTxt(`${t.curto} ${t.vN}`, 'alert-triangle', fmtN(m.venc), `de ${plural(m.pend, t.p1, t.p1 + 's')} · mais antigo há ${fmtN(m.velho)} dias`, m.venc ? 'bad' : 'ok')}
       ${of ? kpiTxt('Multa atualizada', 'coin', reaisC(m.multa), m.diaria ? `crescendo ${reaisC(m.diaria)} por dia` : 'sem multa diária correndo', 'navy') : kpiTxt('Entregues no prazo', 'circle-check', pct(m.noPrazo, m.conc), `${fmtN(m.noPrazo)} de ${fmtN(m.conc)} em 12 meses`, m.conc && m.noPrazo / m.conc >= 0.9 ? 'ok' : 'warn')}
@@ -330,6 +333,7 @@ async function jPessoa(corpo) {
       <div class="card entra"><h3>Advogados nas ${t.varios} desta pessoa</h3><div class="cap">Pendentes por advogado interno (vermelho = vencido)</div><div id="jadv"></div>
         <h3 style="margin-top:16px">Compromissos</h3><div class="cap">Datas prometidas nas ${t.varios}</div><div id="jcomp"></div></div></div>
     ${secao('list-details', `Fila de ${t.varios} de ${primeiro(nome)}`, 'ordem: compromisso vencido, maior multa, maior atraso')}<div id="jfila"></div>`;
+  $('#jvoltar').onclick = fecharPessoa;
   const msg = () => { $('#jmsg').value = mensagemJ(nome, todos, ct, true, JUR_INCLUIR); };
   msg();
   $$('[data-inc]', corpo).forEach((c) => { c.onchange = () => { JUR_INCLUIR[c.dataset.inc] = c.checked; msg(); }; });
