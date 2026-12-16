@@ -329,3 +329,14 @@ table.t-rank td { vertical-align: middle; }
 .destino .ico.img img { width: 100%; height: 100%; object-fit: contain; padding: 4px; }
 .destino .ico .ti-brand-telegram { font-size: 28px; }
 .destino .ico.redondo { border-radius: 50%; }
+
+/* ---------- administração: Rotina e Banco de Horas ---------- */
+.tit-bloco { margin: 14px 0 2px; font-size: 14px; display: flex; gap: 6px; align-items: center; color: var(--navy); }
+.rh-blocos { margin-top: 14px; }
+.rh-bloco { border: 1px solid var(--line); border-top: 3px solid var(--cor); border-radius: 12px; padding: 12px 14px; background: #fff; }
+.rh-bloco h3 { margin: 0 0 8px; font-size: 14px; display: flex; gap: 6px; align-items: center; color: var(--cor); }
+.rh-bloco .campo { margin-bottom: 8px; }
+.tag.t-rot { background: #FBF3E2; color: #8A6416; }
+.tag.t-bh { background: #E6EFF6; color: #24577D; }
+.aviso-pedido { display: flex; gap: 10px; align-items: flex-start; background: #EAF2FB; color: var(--navy); border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; font-size: 13px; }
+.aviso-pedido .ti { font-size: 18px; margin-top: 1px; }

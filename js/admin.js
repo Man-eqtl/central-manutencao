@@ -17,9 +17,10 @@ async function chamarFuncao(corpo) {
 
 function mostrarSenha(nome, email, r) {
   const site = location.origin + location.pathname;
-  const texto = r.redefinida
+  const texto = (r.redefinida
     ? `Olá, ${primeiro(nome)}! Sua nova senha provisória da ${CONFIG.NOME}.\nSite: ${site}\nE-mail: ${email}\nSenha provisória: ${r.senha}\nNo próximo acesso o sistema pede para você criar a sua senha.`
-    : `Olá, ${primeiro(nome)}! Seu acesso à ${CONFIG.NOME} foi liberado.\nSite: ${site}\nE-mail: ${email}\nSenha provisória: ${r.senha}\nNo primeiro acesso o sistema pede para você criar a sua senha.`;
+    : `Olá, ${primeiro(nome)}! Seu acesso à ${CONFIG.NOME} foi liberado.\nSite: ${site}\nE-mail: ${email}\nSenha provisória: ${r.senha}\nNo primeiro acesso o sistema pede para você criar a sua senha.`)
+    + '\nA mesma senha vale para a Rotina e o Banco de Horas (Painel de Gestão).';
   const m = abrirModal({
     titulo: r.redefinida ? 'Nova senha provisória' : 'Login criado', icone: 'key',
     corpo: `<p style="margin-top:0"><b>${esc(nome)}</b> · ${esc(email)}</p><div class="senha-box">${esc(r.senha)}</div>
@@ -58,7 +59,7 @@ Rotas.admin = async function admin(alvo, partes) {
 };
 
 async function telaPessoas(corpo) {
-  const { data, error } = await sb.rpc('central_listar_pessoas');
+  const [{ data, error }] = await Promise.all([sb.rpc('central_listar_pessoas'), carregarRH()]);
   if (error) throw error;
   cachePessoas = data || [];
   const gerenciaveis = cacheSistemas.filter((s) => s.tipo !== 'portal' && s.ativo);
@@ -81,8 +82,8 @@ async function telaPessoas(corpo) {
         const s = cacheSistemas.find((x) => x.id === sid);
         chips.push(`<span class="tag ${a.nivel === 'admin' ? 't-gold' : a.nivel === 'editar' ? 't-blue' : 't-ok'}" title="${esc(a.bases ? a.bases.join(', ') : 'Todas as bases')}">${esc(s?.nome || sid)} · ${NIVEL_NOME[a.nivel]}${a.bases ? ' · ' + a.bases.length + ' base' + (a.bases.length > 1 ? 's' : '') : ''}</span>`);
       }
-      if (p.rotina) chips.push(`<span class="tag t-gray">Rotina · ${esc(p.rotina)}</span>`);
-      if (p.bh) chips.push(`<span class="tag t-gray">BH · ${esc(p.bh)}</span>`);
+      if (p.rotina) chips.push(`<span class="tag t-rot">Rotina · ${esc(rotuloRot(p))}</span>`);
+      if (p.bh) chips.push(`<span class="tag t-bh">BH · ${esc(rotuloBH(p))}</span>`);
       const login = !p.tem_login ? '<span class="tag t-gray">Sem login</span>' : p.bloqueado ? '<span class="tag t-bad">Bloqueado</span>' : '<span class="tag t-ok">Ativo</span>';
       return `<tr class="lin" data-e="${esc(p.email)}"><td><div style="display:flex;gap:10px;align-items:center"><div class="avatar" style="width:32px;height:32px;font-size:11.5px">${esc(iniciais(p.nome))}</div><div><b>${esc(p.nome)}</b><div class="small muted">${esc(p.email)}</div></div></div></td>
         <td>${esc(p.base || '—')}</td><td>${login}</td><td>${p.ultimo_acesso ? dataHoraBR(p.ultimo_acesso) : '<span class="muted">nunca</span>'}</td><td class="wrap"><div style="display:flex;gap:5px;flex-wrap:wrap">${chips.join('') || '<span class="muted">—</span>'}</div></td></tr>`;
@@ -110,26 +111,76 @@ function linhaAcessoHTML(s, a) {
   </div>`;
 }
 
-function editarPessoa(p, gerenciaveis) {
+/* ---------- Rotina e Banco de Horas (mesmas tabelas do Painel de Gestão) ---------- */
+const PERFIS_ROT = [['', 'Sem acesso'], ['lider', 'Líder'], ['controller', 'Controller'], ['executivo', 'Executivo'], ['gerente', 'Gerente'], ['admin', 'Administrador']];
+const PERFIS_BH = [['', 'Sem acesso'], ['colaborador', 'Colaborador (só as próprias horas)'], ['consulta', 'Consulta'], ['executivo', 'Executivo'], ['gerente', 'Gerente'], ['administrador', 'Administrador']];
+const NOME_PERFIL_ROT = Object.fromEntries(PERFIS_ROT.slice(1)); const NOME_PERFIL_BH = { colaborador: 'Colaborador', consulta: 'Consulta', executivo: 'Executivo', gerente: 'Gerente', administrador: 'Administrador' };
+const REGIONAIS_ROT = { Floriano: ['Floriano', 'Bom Jesus', 'São Raimundo Nonato'], Picos: ['Picos', 'Oeiras'], 'AT Sul': ['AT Sul'] };
+const REGIONAL_DE = { Floriano: 'Floriano', 'Bom Jesus': 'Floriano', 'São Raimundo Nonato': 'Floriano', Picos: 'Picos', Oeiras: 'Picos', 'AT Sul': 'AT Sul' };
+const FUNCAO_ROT = { 'líder': 'lider', lider: 'lider', controller: 'controller', executivo: 'executivo', gerente: 'gerente' };
+const normMatr = (t) => String(t || '').replace(/\D/g, '').replace(/^0+/, '');
+let RH_OPCOES = null;
+async function carregarRH() {
+  if (RH_OPCOES) return RH_OPCOES;
+  const { data, error } = await sb.rpc('central_rh_opcoes');
+  RH_OPCOES = error ? { unidades: [], colaboradores: [], erro: erroMsg(error) } : data;
+  return RH_OPCOES;
+}
+const rotuloRot = (p) => (p.rotina ? `${NOME_PERFIL_ROT[p.rotina] || p.rotina}${p.rot_base ? ' · ' + p.rot_base : p.rot_regional ? ' · Regional ' + p.rot_regional : ''}` : '');
+const rotuloBH = (p) => { if (!p.bh) return ''; const u = RH_OPCOES?.unidades?.find((x) => x.id === p.bh_unidade_id); return `${NOME_PERFIL_BH[p.bh] || p.bh}${u ? ' · ' + u.rotulo : ''}`; };
+
+function editarPessoa(p, gerenciaveis, pedido = null) {
   const novo = !p;
-  p = p || { email: '', nome: '', base: '', funcao: '', acessos: {}, rotina: null, bh: null, tem_login: false };
+  p = p || { email: pedido?.email || '', nome: pedido?.nome || '', base: pedido?.base || '', funcao: pedido?.funcao || '', acessos: {}, rotina: null, bh: null, tem_login: false };
   const central = cacheSistemas.find((s) => s.id === 'central');
   const lista = [...gerenciaveis.filter((s) => s.id !== 'central'), ...(central ? [central] : [])];
-  const portal = (CONFIG.PORTAL_URL || '../painel-rh/') + '#/pessoas';
+  const rh = RH_OPCOES || { unidades: [], colaboradores: [] };
+  const h = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+  // valores iniciais (num pedido, sugere a partir da função, da base e da matrícula)
+  const quer = pedido ? (pedido.sistemas || [pedido.sistema]) : [];
+  const v = {
+    rot: p.rotina || (quer.includes('rotina') ? FUNCAO_ROT[norm(pedido.funcao || '').toLowerCase()] || 'lider' : ''),
+    reg: p.rot_regional || (pedido ? REGIONAL_DE[pedido.base] || '' : REGIONAL_DE[p.base] || ''),
+    base: p.rot_base || (pedido && REGIONAL_DE[pedido.base] ? pedido.base : ''),
+    segue: p.rot_segue !== false, inicio: p.rot_inicio || h,
+    bh: p.bh || (quer.includes('bh') ? ({ colaborador: 'colaborador', executivo: 'executivo', gerente: 'gerente' }[norm(pedido.funcao || '').toLowerCase()] || (pedido.matricula ? 'colaborador' : 'consulta')) : ''),
+    bhUnid: p.bh_unidade_id || (pedido ? rh.unidades.find((u) => u.nome === pedido.base)?.id || '' : ''),
+    colab: p.colaborador_id || '',
+  };
+  if (!v.colab && pedido?.matricula) v.colab = rh.colaboradores.find((c) => normMatr(c.matricula) === normMatr(pedido.matricula))?.id || '';
+  const sugerido = !v.colab && p.nome ? rh.colaboradores.find((c) => norm(c.nome) === norm(p.nome)) : null;
+  if (sugerido) v.colab = sugerido.id;
+  const opc = (l, sel) => l.map(([k, r]) => `<option value="${k}" ${String(sel) === String(k) ? 'selected' : ''}>${esc(r)}</option>`).join('');
   const m = abrirModal({
-    titulo: novo ? 'Nova pessoa' : p.nome, icone: novo ? 'user-plus' : 'user', largo: true,
-    corpo: `<div class="linha2"><div class="campo"><label>Nome</label><input class="input" id="enome" value="${esc(p.nome)}" maxlength="120"></div>
-      <div class="campo"><label>E-mail corporativo</label><input class="input" id="eemail" value="${esc(p.email)}" ${novo ? '' : 'readonly'} placeholder="nome@${esc(CONFIG.DOMINIO_EMAIL)}"></div></div>
+    titulo: pedido ? 'Aprovar pedido de acesso' : novo ? 'Nova pessoa' : p.nome, icone: pedido ? 'user-check' : novo ? 'user-plus' : 'user', largo: true,
+    corpo: `${pedido ? `<div class="aviso-pedido">${ic('info-circle')}<div>Pediu <b>${esc(pedido.sistema_nome)}</b>${pedido.base ? ' · ' + esc(pedido.base) : ''}${pedido.funcao ? ' · ' + esc(pedido.funcao) : ''}${pedido.matricula ? ' · matrícula ' + esc(pedido.matricula) : ''}${pedido.mensagem ? ` · “${esc(pedido.mensagem)}”` : ''}. Confira os acessos abaixo e clique em Aprovar.</div></div>` : ''}
+      <div class="linha2"><div class="campo"><label>Nome</label><input class="input" id="enome" value="${esc(p.nome)}" maxlength="120"></div>
+      <div class="campo"><label>E-mail corporativo</label><input class="input" id="eemail" value="${esc(p.email)}" ${novo && !pedido ? '' : 'readonly'} placeholder="nome@${esc(CONFIG.DOMINIO_EMAIL)}"></div></div>
       <div class="linha2"><div class="campo"><label>Base</label><select class="input" id="ebase"><option value="">—</option>${[...BASES, 'AT Sul', 'Gerência'].map((b) => `<option ${p.base === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div>
       <div class="campo"><label>Função</label><input class="input" id="efuncao" value="${esc(p.funcao || '')}" maxlength="60" placeholder="Líder, controller, executivo…"></div></div>
-      <h3 style="margin:10px 0 2px;font-size:14px">Sistemas da Central</h3>
+      <div class="grade g2 rh-blocos">
+        <div class="rh-bloco" style="--cor:#C8962E"><h3>${ic('checklist')} Acompanhamento de Rotina</h3>
+          <div class="campo"><label>Perfil</label><select class="input" id="rrot">${opc(PERFIS_ROT, v.rot)}</select></div>
+          <div class="linha2" id="rrot-loc"><div class="campo"><label>Regional</label><select class="input" id="rreg"><option value="">—</option>${Object.keys(REGIONAIS_ROT).map((r) => `<option ${v.reg === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+            <div class="campo"><label>Base</label><select class="input" id="rbase"></select></div></div>
+          <div class="linha2" id="rrot-mais"><div class="campo"><label>Início da rotina</label><input class="input" type="date" id="rinicio" value="${esc(v.inicio)}"></div>
+            <div class="campo"><label>&nbsp;</label><label class="check"><input type="checkbox" id="rsegue" ${v.segue ? 'checked' : ''}> Tem rotina diária</label></div></div>
+          <div class="small muted">Controller vê só os dados dele · Líder vê os dele e os dos controllers da base · Executivo vê a regional · Gerente e Administrador veem tudo.</div></div>
+        <div class="rh-bloco" style="--cor:#2F6F9F"><h3>${ic('clock-hour-4')} Banco de Horas</h3>
+          <div class="campo"><label>Perfil</label><select class="input" id="rbh">${opc(PERFIS_BH, v.bh)}</select></div>
+          <div class="campo" id="rbh-esc"><label>Enxerga</label><select class="input" id="rbhunid"><option value="">Escolha a regional, base ou equipe…</option>${rh.unidades.map((u) => `<option value="${u.id}" ${String(v.bhUnid) === String(u.id) ? 'selected' : ''}>${esc(u.rotulo)}</option>`).join('')}</select></div>
+          <div class="small muted">Colaborador vê as próprias horas e pede folga · Consulta só olha · Executivo programa e aprova folgas · Gerente vê tudo e aprova · Administrador mexe em tudo.</div></div>
+      </div>
+      <div class="rh-bloco" style="--cor:#5E7489;margin-top:12px"><h3>${ic('id-badge-2')} Cadastro no Banco de Horas</h3>
+        <div class="small muted" style="margin-bottom:8px">Liga o login às horas da pessoa: ela vê o próprio saldo e pede folga, e a folga aprovada vira ausência na Rotina.${sugerido ? ' <b>Sugerido pelo nome: confira.</b>' : ''}</div>
+        <div class="linha2"><div class="campo"><label>Buscar</label><input class="input" id="rcbusca" placeholder="Nome ou matrícula"></div>
+          <div class="campo"><label>Pessoa no Banco de Horas</label><select class="input" id="rcolab"></select></div></div></div>
+      <h3 class="tit-bloco">${ic('apps')} Sistemas da Central</h3>
       <div class="small muted">Ver: só consulta. Editar: classifica e registra nas bases marcadas. Admin: sobe bases e configura o sistema.</div>
       <div id="eacessos">${lista.map((s) => linhaAcessoHTML(s, p.acessos[s.id])).join('')}</div>
-      <div class="card" style="margin-top:14px;background:var(--surface-2);box-shadow:none">
-        <b>Rotina e Banco de Horas</b> <span class="small muted">continuam no Painel de Gestão, onde se escolhe perfil e base.</span>
-        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><span class="tag ${p.rotina ? 't-ok' : 't-gray'}">Rotina: ${esc(p.rotina || 'sem acesso')}</span><span class="tag ${p.bh ? 't-ok' : 't-gray'}">Banco de Horas: ${esc(p.bh || 'sem acesso')}</span>
-        <a class="btn btn-mini" href="${esc(portal)}" target="_blank" rel="noopener" style="margin-left:auto">${ic('external-link')} Abrir no Painel de Gestão</a></div></div>`,
-    rodape: `${!novo && p.tem_login ? `<button class="btn" id="esenha" style="margin-right:auto">${ic('key')} Nova senha provisória</button>` : ''}<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="esalvar">${ic('device-floppy')} Salvar</button>`,
+      ${rh.erro ? `<div class="erro-box" style="margin-top:10px">Não consegui ler as unidades e os cadastros do Banco de Horas: ${esc(rh.erro)}</div>` : ''}
+      <div class="small muted" style="margin-top:10px">Sem acesso a nenhum sistema, o login fica bloqueado (o histórico é mantido).</div>`,
+    rodape: `${!novo && p.tem_login ? `<button class="btn" id="esenha" style="margin-right:auto">${ic('key')} Nova senha provisória</button>` : ''}<button class="btn" data-fechar>Cancelar</button><button class="btn ${pedido ? 'btn-verde' : 'btn-primario'}" id="esalvar">${ic(pedido ? 'check' : 'device-floppy')} ${pedido ? 'Aprovar e liberar' : 'Salvar'}</button>`,
   });
   const box = $('#eacessos', m);
   box.onchange = (e) => { const l = e.target.closest('.acesso-linha'); if (!l) return; const b = $('.bases', l); if (b) b.classList.toggle('hidden', !e.target.value); };
@@ -140,6 +191,26 @@ function editarPessoa(p, gerenciaveis) {
     c.classList.toggle('on'); const algum = $$('.bchip.on:not([data-b="*"])', l).length;
     $('[data-b="*"]', l).classList.toggle('on', !algum);
   };
+  // Rotina: bases da regional escolhida
+  const reg = $('#rreg', m); const rbase = $('#rbase', m);
+  const preencheBases = () => { rbase.innerHTML = `<option value="">—</option>${(REGIONAIS_ROT[reg.value] || []).map((x) => `<option ${v.base === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}`; };
+  reg.onchange = () => { v.base = ''; preencheBases(); }; preencheBases();
+  // cadastro do BH
+  const sel = $('#rcolab', m);
+  const listaColabs = () => {
+    const b = norm($('#rcbusca', m).value); const atual = sel.value || String(v.colab || '');
+    const l = rh.colaboradores.filter((c) => !b || norm(c.nome).includes(b) || (normMatr(b) && normMatr(c.matricula).includes(normMatr(b))) || String(c.id) === atual);
+    sel.innerHTML = `<option value="">Nenhum</option>${l.slice(0, 300).map((c) => `<option value="${c.id}" ${String(c.id) === atual ? 'selected' : ''}>${esc(c.matricula)} · ${esc(c.nome)}${c.base ? ' · ' + esc(c.base) : ''}${c.ativo === false ? ' (inativo)' : ''}</option>`).join('')}`;
+  };
+  $('#rcbusca', m).oninput = listaColabs; listaColabs();
+  const ajusta = () => {
+    const bh = $('#rbh', m).value; const rot = $('#rrot', m).value;
+    $('#rbh-esc', m).classList.toggle('hidden', !bh || ['administrador', 'gerente', 'colaborador'].includes(bh));
+    $('#rrot-loc', m).classList.toggle('hidden', !rot || ['gerente', 'admin'].includes(rot));
+    $('#rrot-mais', m).classList.toggle('hidden', !rot);
+  };
+  $('#rbh', m).onchange = ajusta; $('#rrot', m).onchange = ajusta; ajusta();
+
   $('#esalvar', m).onclick = async (ev) => {
     const btn = ev.currentTarget;
     const acessos = {};
@@ -150,12 +221,27 @@ function editarPessoa(p, gerenciaveis) {
       acessos[l.dataset.s] = { nivel, bases: bs.length ? bs : null };
     });
     const pessoa = { email: $('#eemail', m).value.trim().toLowerCase(), nome: $('#enome', m).value.trim(), base: $('#ebase', m).value, funcao: $('#efuncao', m).value.trim() };
+    const bh = $('#rbh', m).value; const rot = $('#rrot', m).value; const gestor = ['gerente', 'admin'].includes(rot);
+    const rhDados = {
+      colaborador_id: Number(sel.value) || null,
+      bh: bh ? { perfil: bh, unidade_id: ['administrador', 'gerente', 'colaborador'].includes(bh) ? null : Number($('#rbhunid', m).value) || null } : null,
+      rotina: rot ? { perfil: rot, regional: gestor ? null : reg.value || null, base: gestor ? null : rbase.value || null, segue_rotina: $('#rsegue', m).checked, inicio_rotina: $('#rinicio', m).value || h } : null,
+    };
+    if (!pessoa.nome || !pessoa.email) return toast('Preencha nome e e-mail.', 'erro');
+    if (rhDados.bh && ['executivo', 'consulta'].includes(bh) && !rhDados.bh.unidade_id) return toast('No Banco de Horas, executivo e consulta precisam do que enxergam (regional, base ou equipe).', 'erro');
+    if (bh === 'colaborador' && !rhDados.colaborador_id) return toast('Para o perfil Colaborador do Banco de Horas, escolha o cadastro da pessoa (matrícula).', 'erro');
+    if (['lider', 'controller'].includes(rot) && (!rhDados.rotina.regional || !rhDados.rotina.base)) return toast('Na Rotina, líder e controller precisam de regional e base.', 'erro');
+    if (rot === 'executivo' && !rhDados.rotina.regional) return toast('Na Rotina, executivo precisa de regional.', 'erro');
+    const algum = Object.values(acessos).some(Boolean) || rhDados.bh || rhDados.rotina;
+    if (!algum && !novo && !await confirmar(`<b>${esc(pessoa.nome)}</b> vai ficar sem acesso a nenhum sistema e o login será bloqueado. Continuar?`, { ok: 'Bloquear', perigo: true })) return;
     btn.disabled = true;
     try {
-      const r = await chamarFuncao({ acao: 'salvar_pessoa', pessoa, acessos });
+      const r = pedido
+        ? await chamarFuncao({ acao: 'aprovar', id: pedido.id, pessoa, acessos, rh: rhDados })
+        : await chamarFuncao({ acao: 'salvar_pessoa', pessoa, acessos, rh: rhDados });
       fecharModal();
-      if (r.criado) mostrarSenha(pessoa.nome, pessoa.email, r); else toast('Acessos salvos.');
-      rotear();
+      await rotear(); // redesenha a lista antes: a troca de tela fecha qualquer janela aberta
+      if (r.criado) mostrarSenha(pessoa.nome, pessoa.email, r); else toast(pedido ? 'Acesso liberado.' : 'Acessos salvos.');
     } catch (e) { toast(erroMsg(e), 'erro'); btn.disabled = false; }
   };
   const bs = $('#esenha', m);
@@ -167,12 +253,15 @@ function editarPessoa(p, gerenciaveis) {
 
 /* ---------- pedidos ---------- */
 async function telaPedidos(corpo) {
-  const { data, error } = await sb.rpc('central_listar_pedidos');
+  const [{ data, error }] = await Promise.all([sb.rpc('central_listar_pedidos'), carregarRH()]);
   if (error) throw error;
-  App.pedidos = (data || []).length; atualizarPedidos();
+  atualizarPedidos();
   if (!data.length) { corpo.innerHTML = `<div class="card">${vazio('Nenhum pedido aguardando. Tudo em dia.', 'circle-check')}</div>`; return; }
-  const portal = (CONFIG.PORTAL_URL || '../painel-rh/') + '#/pessoas';
-  corpo.innerHTML = `<div class="grade g2">${data.map((p, i) => {
+  // Rotina e Banco de Horas pedidos juntos pela mesma pessoa aparecem num cartão só
+  const rhDe = (x) => ['rotina', 'bh'].includes(x.sistema);
+  const cartoes = data.filter((p, i) => !rhDe(p) || data.findIndex((x) => x.email === p.email && rhDe(x)) === i)
+    .map((p) => (rhDe(p) ? { ...p, sistema_nome: data.filter((x) => x.email === p.email && rhDe(x)).map((x) => x.sistema_nome).join(' e ') } : p));
+  corpo.innerHTML = `<div class="grade g2">${cartoes.map((p, i) => {
     const s = cacheSistemas.find((x) => x.id === p.sistema) || {};
     const ehPortal = s.tipo === 'portal';
     return `<div class="card entra" style="--i:${i}" data-id="${p.id}">
@@ -181,8 +270,8 @@ async function telaPedidos(corpo) {
         <span class="tag ${p.tem_login ? 't-ok' : 't-gold'}">${p.tem_login ? 'Já tem login' : 'Login novo'}</span></div>
       <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><div class="mini-logo icone-prev" style="width:34px;height:34px;font-size:18px;background:${esc(s.cor || '#2A6BB0')}">${ic(s.icone || 'apps')}</div><b>${esc(p.sistema_nome)}</b><span class="small muted" style="margin-left:auto">${dataHoraBR(p.criado_em)}</span></div>
       ${p.mensagem ? `<div class="small" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;margin-bottom:10px">“${esc(p.mensagem)}”</div>` : ''}
-      ${ehPortal ? `<div class="small muted" style="margin-bottom:10px">Rotina e Banco de Horas são liberados no Painel de Gestão: o pedido já aparece lá também.</div>
-        <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-perigo btn-mini" data-rec>${ic('x')} Recusar</button><a class="btn btn-primario btn-mini" href="${esc(portal)}" target="_blank" rel="noopener">${ic('external-link')} Liberar no Painel de Gestão</a></div>`
+      ${ehPortal ? `<div class="small muted" style="margin-bottom:10px">${p.matricula ? 'Matrícula ' + esc(p.matricula) + ' · ' : ''}Ao aprovar, você escolhe o perfil e a base na tela da pessoa.</div>
+        <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-perigo btn-mini" data-rec>${ic('x')} Recusar</button><button class="btn btn-verde btn-mini" data-rh>${ic('user-check')} Aprovar…</button></div>`
       : `<div class="linha2"><div class="campo"><label>Nível</label><select class="input" data-nivel><option value="ver">Ver</option><option value="editar">Editar</option><option value="admin">Admin</option></select></div>
         <div class="campo"><label>Bases</label><select class="input" data-bases><option value="">Todas</option>${BASES.map((b) => `<option ${p.base === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div></div>
         <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-perigo btn-mini" data-rec>${ic('x')} Recusar</button><button class="btn btn-verde btn-mini" data-ok>${ic('check')} Aprovar</button></div>`}
@@ -191,6 +280,14 @@ async function telaPedidos(corpo) {
   corpo.onclick = async (e) => {
     const card = e.target.closest('[data-id]'); if (!card) return;
     const id = Number(card.dataset.id); const p = data.find((x) => x.id === id);
+    if (e.target.closest('[data-rh]')) {
+      if (!cachePessoas.length) { const r = await sb.rpc('central_listar_pessoas'); cachePessoas = r.data || []; }
+      const existe = cachePessoas.find((x) => x.email === p.email) || null;
+      // a pessoa pode ter pedido Rotina e Banco de Horas juntos: a tela já sugere os dois
+      const sistemas = data.filter((x) => x.email === p.email && rhDe(x)).map((x) => x.sistema);
+      editarPessoa(existe, cacheSistemas.filter((s) => s.tipo !== 'portal' && s.ativo), { ...cartoes.find((x) => x.id === p.id), sistemas });
+      return;
+    }
     if (e.target.closest('[data-ok]')) {
       const b = $('[data-bases]', card).value;
       try {
@@ -202,8 +299,11 @@ async function telaPedidos(corpo) {
     if (e.target.closest('[data-rec]')) {
       const m = abrirModal({ titulo: 'Recusar pedido', corpo: '<div class="campo"><label>Motivo (opcional)</label><input class="input" id="mot" maxlength="200"></div>', rodape: '<button class="btn" data-fechar>Cancelar</button><button class="btn btn-perigo" id="rok">Recusar</button>' });
       $('#rok', m).onclick = async () => {
-        const { error } = await sb.rpc('central_recusar_pedido', { p_id: id, p_motivo: $('#mot', m).value });
-        if (error) return toast(erroMsg(error), 'erro');
+        const ids = rhDe(p) ? data.filter((x) => x.email === p.email && rhDe(x)).map((x) => x.id) : [id];
+        for (const i of ids) {
+          const { error } = await sb.rpc('central_recusar_pedido', { p_id: i, p_motivo: $('#mot', m).value });
+          if (error) return toast(erroMsg(error), 'erro');
+        }
         fecharModal(); toast('Pedido recusado.'); telaPedidos(corpo);
       };
     }

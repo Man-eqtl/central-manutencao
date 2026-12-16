@@ -256,7 +256,8 @@ function montarTopo() {
 async function atualizarPedidos() {
   if (!ehAdmin()) return;
   const { data } = await sb.rpc('central_listar_pedidos');
-  App.pedidos = (data || []).length;
+  // Rotina e Banco de Horas pedidos juntos pela mesma pessoa contam como um pedido
+  App.pedidos = new Set((data || []).map((x) => (['rotina', 'bh'].includes(x.sistema) ? 'rh:' + x.email : x.id))).size;
   const b = $('#n-pedidos'); if (!b) return;
   b.textContent = App.pedidos; b.classList.toggle('hidden', !App.pedidos);
 }
