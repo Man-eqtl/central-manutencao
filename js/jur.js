@@ -11,8 +11,8 @@ const JUR = { itens: null, info: null, hist: null, base: '', pessoa: null, tipo:
 try { const t = localStorage.getItem('jur:tipo'); if (t === 'par' || t === 'of') JUR.tipo = t; } catch (e) { /* sem armazenamento */ }
 
 const TIPOS = {
-  par: { nome: 'Pareceres de acesso', curto: 'Pareceres', um: 'parecer', varios: 'pareceres', v1: 'vencido', vN: 'vencidos', p1: 'pendente', cor: '#2A6BB0', fundo: '#EAF2FB', icone: 'file-text',
-    desc: 'Informação técnica que o jurídico pede para responder ao processo' },
+  par: { nome: 'Pareceres comerciais', curto: 'Pareceres', um: 'parecer', varios: 'pareceres', v1: 'vencido', vN: 'vencidos', p1: 'pendente', cor: '#2A6BB0', fundo: '#EAF2FB', icone: 'file-text',
+    desc: 'Parecer comercial que o jurídico pede para responder ao processo' },
   of: { nome: 'Obrigações de fazer', curto: 'Obrigações', um: 'obrigação', varios: 'obrigações', v1: 'vencida', vN: 'vencidas', p1: 'pendente', cor: '#B26B00', fundo: '#FBF3E4', icone: 'tool',
     desc: 'Serviço em campo determinado pela justiça: enquanto não cumpre, corre multa' },
 };
@@ -302,7 +302,7 @@ function excelPessoas(nomes) {
   const wb = XLSX.utils.book_new(); const usados = new Set();
   nomes.forEach((nome) => {
     const l = jPrioridade(JUR.itens.filter((x) => x.resp === nome && x.pend)).sort((a, b) => (a.k === 'par' ? 0 : 1) - (b.k === 'par' ? 0 : 1));
-    const rows = l.map((x) => ({ 'Tipo': x.k === 'par' ? 'Parecer de acesso' : 'Obrigação de fazer', 'Situação': x.venc ? 'Vencido' : 'No prazo', 'Dias de atraso': x.venc ? x.atraso : null,
+    const rows = l.map((x) => ({ 'Tipo': x.k === 'par' ? 'Parecer comercial' : 'Obrigação de fazer', 'Situação': x.venc ? 'Vencido' : 'No prazo', 'Dias de atraso': x.venc ? x.atraso : null,
       'Base': x.base, 'Nº interno': x.num, 'Processo': x.proc, 'Município': x.mun, 'Assunto': x.ass, 'Tipo / decisão': x.k === 'par' ? x.tipo : x.dec, 'Data limite': x.prazo,
       'Multa atualizada': x.k === 'of' ? x.multa : null, 'Tipo da multa': x.k === 'of' ? x.tm : null, 'Notas de serviço': x.notas || null, 'Advogado interno': x.adv,
       'Compromisso': x.c.d || null, 'Observação': x.c.e?.obs || null, 'O que fazer (descrição)': x.desc, 'Link': x.link || null }));

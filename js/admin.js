@@ -169,7 +169,7 @@ function editarPessoa(p, gerenciaveis, pedido = null) {
         <div class="rh-bloco" style="--cor:#2F6F9F"><h3>${ic('clock-hour-4')} Banco de Horas</h3>
           <div class="campo"><label>Perfil</label><select class="input" id="rbh">${opc(PERFIS_BH, v.bh)}</select></div>
           <div class="campo" id="rbh-esc"><label>Enxerga</label><select class="input" id="rbhunid"><option value="">Escolha a regional, base ou equipe…</option>${rh.unidades.map((u) => `<option value="${u.id}" ${String(v.bhUnid) === String(u.id) ? 'selected' : ''}>${esc(u.rotulo)}</option>`).join('')}</select></div>
-          <div class="small muted">Colaborador vê as próprias horas e pede folga · Consulta só olha · Executivo programa e aprova folgas · Gerente vê tudo e aprova · Administrador mexe em tudo.</div></div>
+          <div class="small muted">Colaborador vê as próprias horas e pede folga · Consulta só olha · Executivo programa e aprova folgas · Gerente vê tudo e aprova · Administrador mexe em tudo.<br><b>Líder:</b> use Executivo enxergando a base dele, para aprovar as folgas da base.</div></div>
       </div>
       <div class="rh-bloco" style="--cor:#5E7489;margin-top:12px"><h3>${ic('id-badge-2')} Cadastro no Banco de Horas</h3>
         <div class="small muted" style="margin-bottom:8px">Liga o login às horas da pessoa: ela vê o próprio saldo e pede folga, e a folga aprovada vira ausência na Rotina.${sugerido ? ' <b>Sugerido pelo nome: confira.</b>' : ''}</div>
