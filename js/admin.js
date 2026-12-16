@@ -129,33 +129,86 @@ async function carregarRH() {
 const rotuloRot = (p) => (p.rotina ? `${NOME_PERFIL_ROT[p.rotina] || p.rotina}${p.rot_base ? ' · ' + p.rot_base : p.rot_regional ? ' · Regional ' + p.rot_regional : ''}` : '');
 const rotuloBH = (p) => { if (!p.bh) return ''; const u = RH_OPCOES?.unidades?.find((x) => x.id === p.bh_unidade_id); return `${NOME_PERFIL_BH[p.bh] || p.bh}${u ? ' · ' + u.rotulo : ''}`; };
 
-function editarPessoa(p, gerenciaveis, pedido = null) {
+/* ---------- sugestão para um pedido (cartão da pessoa e janela Ajustar usam a mesma) ---------- */
+const BH_DA_FUNCAO = { colaborador: 'colaborador', controller: 'colaborador', lider: 'executivo', executivo: 'executivo', gerente: 'gerente' };
+function hojeSP() { return new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }); }
+function sugestaoPedido(g, existe) {
+  const rh = RH_OPCOES || { unidades: [], colaboradores: [] };
+  const fn = norm(g.funcao || existe?.funcao || '').toLowerCase();
+  const baseP = g.base || existe?.base || '';
+  const umaBase = BASES.includes(baseP) ? baseP : null;
+  const quer = new Set(g.pedidos.map((x) => x.sistema));
+  const acessos = {};
+  for (const x of g.pedidos) {
+    if (x.sistema === 'rotina' || x.sistema === 'bh') continue;
+    // Reclamações: o controller classifica o tipo (Editar). O resto começa em Ver.
+    acessos[x.sistema] = existe?.acessos?.[x.sistema]
+      || { nivel: x.sistema === 'reclamacoes' && /control/.test(fn) ? 'editar' : 'ver', bases: umaBase ? [umaBase] : null };
+  }
+  const faltas = {};
+  let colab = existe?.colaborador_id || null;
+  if (!colab && g.matricula) colab = rh.colaboradores.find((c) => normMatr(c.matricula) === normMatr(g.matricula))?.id || null;
+  if (!colab && (g.nome || existe?.nome)) colab = rh.colaboradores.find((c) => norm(c.nome) === norm(g.nome || existe.nome))?.id || null;
+  const r = {};
+  if (quer.has('rotina')) {
+    const perfil = existe?.rotina || FUNCAO_ROT[fn] || 'lider';
+    const gestor = ['gerente', 'admin'].includes(perfil);
+    const reg = existe?.rot_regional || REGIONAL_DE[baseP] || null;
+    const base = existe?.rot_base || (REGIONAL_DE[baseP] && baseP !== 'AT Sul' ? baseP : (baseP === 'AT Sul' ? 'AT Sul' : null));
+    r.rotina = { perfil, regional: gestor ? null : reg, base: gestor ? null : base, segue_rotina: existe ? existe.rot_segue !== false : true, inicio_rotina: existe?.rot_inicio || hojeSP() };
+    if (['lider', 'controller'].includes(perfil) && (!reg || !base)) faltas.rotina = 'falta a base';
+    if (perfil === 'executivo' && !reg) faltas.rotina = 'falta a regional';
+  }
+  if (quer.has('bh')) {
+    const perfil = existe?.bh || BH_DA_FUNCAO[fn] || (colab ? 'colaborador' : 'consulta');
+    const unid = existe?.bh_unidade_id || rh.unidades.find((u) => u.nome === baseP)?.id || null;
+    r.bh = { perfil, unidade_id: ['administrador', 'gerente', 'colaborador'].includes(perfil) ? null : unid };
+    if (['executivo', 'consulta'].includes(perfil) && !unid) faltas.bh = 'falta o que ele enxerga';
+    if (perfil === 'colaborador' && !colab) faltas.bh = 'falta ligar a matrícula';
+  }
+  if (r.rotina || r.bh) r.colaborador_id = colab;
+  const pessoa = { email: g.email, nome: existe?.nome || g.nome || g.email, base: existe?.base || g.base || '', funcao: existe?.funcao || g.funcao || '' };
+  return { pessoa, acessos, rh: r.rotina || r.bh ? r : null, faltas, colab };
+}
+function textoRotina(r) {
+  if (!r) return '';
+  return `${NOME_PERFIL_ROT[r.perfil] || r.perfil}${r.base ? ' · ' + r.base : r.regional ? ' · Regional ' + r.regional : ''}`;
+}
+function textoBH(b, colab) {
+  if (!b) return '';
+  const u = RH_OPCOES?.unidades?.find((x) => x.id === b.unidade_id);
+  const c = colab ? RH_OPCOES?.colaboradores?.find((x) => x.id === colab) : null;
+  return `${NOME_PERFIL_BH[b.perfil] || b.perfil}${u ? ' · ' + u.rotulo : ''}${c ? ' · ' + c.matricula + ' ' + primeiro(c.nome) : ''}`;
+}
+
+function editarPessoa(p, gerenciaveis, grupo = null) {
   const novo = !p;
-  p = p || { email: pedido?.email || '', nome: pedido?.nome || '', base: pedido?.base || '', funcao: pedido?.funcao || '', acessos: {}, rotina: null, bh: null, tem_login: false };
+  const sug = grupo ? sugestaoPedido(grupo, p) : null;
+  p = p || { email: grupo?.email || '', nome: grupo?.nome || '', base: grupo?.base || '', funcao: grupo?.funcao || '', acessos: {}, rotina: null, bh: null, tem_login: false };
+  const acessosIni = { ...p.acessos, ...(sug?.acessos || {}) };
   const central = cacheSistemas.find((s) => s.id === 'central');
   const lista = [...gerenciaveis.filter((s) => s.id !== 'central'), ...(central ? [central] : [])];
   const rh = RH_OPCOES || { unidades: [], colaboradores: [] };
-  const h = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
-  // valores iniciais (num pedido, sugere a partir da função, da base e da matrícula)
-  const quer = pedido ? (pedido.sistemas || [pedido.sistema]) : [];
+  const h = hojeSP();
+  // valores iniciais (num pedido, vêm da sugestão: função, base e matrícula)
+  const sr = sug?.rh?.rotina; const sbh = sug?.rh?.bh;
   const v = {
-    rot: p.rotina || (quer.includes('rotina') ? FUNCAO_ROT[norm(pedido.funcao || '').toLowerCase()] || 'lider' : ''),
-    reg: p.rot_regional || (pedido ? REGIONAL_DE[pedido.base] || '' : REGIONAL_DE[p.base] || ''),
-    base: p.rot_base || (pedido && REGIONAL_DE[pedido.base] ? pedido.base : ''),
-    segue: p.rot_segue !== false, inicio: p.rot_inicio || h,
-    bh: p.bh || (quer.includes('bh') ? ({ colaborador: 'colaborador', executivo: 'executivo', gerente: 'gerente' }[norm(pedido.funcao || '').toLowerCase()] || (pedido.matricula ? 'colaborador' : 'consulta')) : ''),
-    bhUnid: p.bh_unidade_id || (pedido ? rh.unidades.find((u) => u.nome === pedido.base)?.id || '' : ''),
-    colab: p.colaborador_id || '',
+    rot: sr?.perfil || p.rotina || '',
+    reg: (sr ? sr.regional : p.rot_regional) || REGIONAL_DE[p.base] || '',
+    base: (sr ? sr.base : p.rot_base) || '',
+    segue: sr ? sr.segue_rotina : p.rot_segue !== false, inicio: sr?.inicio_rotina || p.rot_inicio || h,
+    bh: sbh?.perfil || p.bh || '',
+    bhUnid: (sbh ? sbh.unidade_id : p.bh_unidade_id) || '',
+    colab: sug?.colab || p.colaborador_id || '',
   };
-  if (!v.colab && pedido?.matricula) v.colab = rh.colaboradores.find((c) => normMatr(c.matricula) === normMatr(pedido.matricula))?.id || '';
   const sugerido = !v.colab && p.nome ? rh.colaboradores.find((c) => norm(c.nome) === norm(p.nome)) : null;
   if (sugerido) v.colab = sugerido.id;
   const opc = (l, sel) => l.map(([k, r]) => `<option value="${k}" ${String(sel) === String(k) ? 'selected' : ''}>${esc(r)}</option>`).join('');
   const m = abrirModal({
-    titulo: pedido ? 'Aprovar pedido de acesso' : novo ? 'Nova pessoa' : p.nome, icone: pedido ? 'user-check' : novo ? 'user-plus' : 'user', largo: true,
-    corpo: `${pedido ? `<div class="aviso-pedido">${ic('info-circle')}<div>Pediu <b>${esc(pedido.sistema_nome)}</b>${pedido.base ? ' · ' + esc(pedido.base) : ''}${pedido.funcao ? ' · ' + esc(pedido.funcao) : ''}${pedido.matricula ? ' · matrícula ' + esc(pedido.matricula) : ''}${pedido.mensagem ? ` · “${esc(pedido.mensagem)}”` : ''}. Confira os acessos abaixo e clique em Aprovar.</div></div>` : ''}
+    titulo: grupo ? 'Aprovar pedido de acesso' : novo ? 'Nova pessoa' : p.nome, icone: grupo ? 'user-check' : novo ? 'user-plus' : 'user', largo: true,
+    corpo: `${grupo ? `<div class="aviso-pedido">${ic('info-circle')}<div>Pediu <b>${esc(grupo.sistemas_nome.join(', '))}</b>${grupo.base ? ' · ' + esc(grupo.base) : ''}${grupo.funcao ? ' · ' + esc(grupo.funcao) : ''}${grupo.matricula ? ' · matrícula ' + esc(grupo.matricula) : ''}${grupo.mensagens.length ? ` · “${esc(grupo.mensagens.join(' / '))}”` : ''}. Os campos já vêm preenchidos com a sugestão: ajuste o que precisar. Sistema pedido que ficar sem acesso é recusado.</div></div>` : ''}
       <div class="linha2"><div class="campo"><label>Nome</label><input class="input" id="enome" value="${esc(p.nome)}" maxlength="120"></div>
-      <div class="campo"><label>E-mail corporativo</label><input class="input" id="eemail" value="${esc(p.email)}" ${novo && !pedido ? '' : 'readonly'} placeholder="nome@${esc(CONFIG.DOMINIO_EMAIL)}"></div></div>
+      <div class="campo"><label>E-mail corporativo</label><input class="input" id="eemail" value="${esc(p.email)}" ${novo && !grupo ? '' : 'readonly'} placeholder="nome@${esc(CONFIG.DOMINIO_EMAIL)}"></div></div>
       <div class="linha2"><div class="campo"><label>Base</label><select class="input" id="ebase"><option value="">—</option>${[...BASES, 'AT Sul', 'Gerência'].map((b) => `<option ${p.base === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div>
       <div class="campo"><label>Função</label><input class="input" id="efuncao" value="${esc(p.funcao || '')}" maxlength="60" placeholder="Líder, controller, executivo…"></div></div>
       <div class="grade g2 rh-blocos">
@@ -177,10 +230,10 @@ function editarPessoa(p, gerenciaveis, pedido = null) {
           <div class="campo"><label>Pessoa no Banco de Horas</label><select class="input" id="rcolab"></select></div></div></div>
       <h3 class="tit-bloco">${ic('apps')} Sistemas da Central</h3>
       <div class="small muted">Ver: só consulta. Editar: classifica e registra nas bases marcadas. Admin: sobe bases e configura o sistema.</div>
-      <div id="eacessos">${lista.map((s) => linhaAcessoHTML(s, p.acessos[s.id])).join('')}</div>
+      <div id="eacessos">${lista.map((s) => linhaAcessoHTML(s, acessosIni[s.id])).join('')}</div>
       ${rh.erro ? `<div class="erro-box" style="margin-top:10px">Não consegui ler as unidades e os cadastros do Banco de Horas: ${esc(rh.erro)}</div>` : ''}
       <div class="small muted" style="margin-top:10px">Sem acesso a nenhum sistema, o login fica bloqueado (o histórico é mantido).</div>`,
-    rodape: `${!novo && p.tem_login ? `<button class="btn" id="esenha" style="margin-right:auto">${ic('key')} Nova senha provisória</button>` : ''}<button class="btn" data-fechar>Cancelar</button><button class="btn ${pedido ? 'btn-verde' : 'btn-primario'}" id="esalvar">${ic(pedido ? 'check' : 'device-floppy')} ${pedido ? 'Aprovar e liberar' : 'Salvar'}</button>`,
+    rodape: `${!novo && p.tem_login ? `<button class="btn" id="esenha" style="margin-right:auto">${ic('key')} Nova senha provisória</button>` : ''}<button class="btn" data-fechar>Cancelar</button><button class="btn ${grupo ? 'btn-verde' : 'btn-primario'}" id="esalvar">${ic(grupo ? 'check' : 'device-floppy')} ${grupo ? 'Aprovar e liberar' : 'Salvar'}</button>`,
   });
   const box = $('#eacessos', m);
   box.onchange = (e) => { const l = e.target.closest('.acesso-linha'); if (!l) return; const b = $('.bases', l); if (b) b.classList.toggle('hidden', !e.target.value); };
@@ -233,15 +286,16 @@ function editarPessoa(p, gerenciaveis, pedido = null) {
     if (['lider', 'controller'].includes(rot) && (!rhDados.rotina.regional || !rhDados.rotina.base)) return toast('Na Rotina, líder e controller precisam de regional e base.', 'erro');
     if (rot === 'executivo' && !rhDados.rotina.regional) return toast('Na Rotina, executivo precisa de regional.', 'erro');
     const algum = Object.values(acessos).some(Boolean) || rhDados.bh || rhDados.rotina;
+    if (!algum && grupo) return toast('Nada marcado. Para negar o pedido, use Recusar no cartão.', 'erro');
     if (!algum && !novo && !await confirmar(`<b>${esc(pessoa.nome)}</b> vai ficar sem acesso a nenhum sistema e o login será bloqueado. Continuar?`, { ok: 'Bloquear', perigo: true })) return;
     btn.disabled = true;
     try {
-      const r = pedido
-        ? await chamarFuncao({ acao: 'aprovar', id: pedido.id, pessoa, acessos, rh: rhDados })
+      const r = grupo
+        ? await chamarFuncao({ acao: 'aprovar_pessoa', pessoa, acessos, rh: rhDados, ids: grupo.ids })
         : await chamarFuncao({ acao: 'salvar_pessoa', pessoa, acessos, rh: rhDados });
       fecharModal();
-      await rotear(); // redesenha a lista antes: a troca de tela fecha qualquer janela aberta
-      if (r.criado) mostrarSenha(pessoa.nome, pessoa.email, r); else toast(pedido ? 'Acesso liberado.' : 'Acessos salvos.');
+      if (grupo?.aoDecidir) grupo.aoDecidir(); else await rotear(); // no pedido, só tira o cartão; o resto redesenha a lista
+      if (r.criado) mostrarSenha(pessoa.nome, pessoa.email, r); else toast(grupo ? 'Acesso liberado.' : 'Acessos salvos.');
     } catch (e) { toast(erroMsg(e), 'erro'); btn.disabled = false; }
   };
   const bs = $('#esenha', m);
@@ -251,61 +305,147 @@ function editarPessoa(p, gerenciaveis, pedido = null) {
   };
 }
 
-/* ---------- pedidos ---------- */
+/* ---------- pedidos: um cartão por pessoa ---------- */
+function agruparPedidos(data) {
+  const grupos = []; const porEmail = new Map();
+  for (const x of data) {
+    let g = porEmail.get(x.email);
+    if (!g) { g = { email: x.email, nome: x.nome, base: x.base, funcao: x.funcao, matricula: x.matricula, criado_em: x.criado_em, pedidos: [] }; porEmail.set(x.email, g); grupos.push(g); }
+    g.pedidos.push(x);
+    for (const k of ['nome', 'base', 'funcao', 'matricula']) if (!g[k] && x[k]) g[k] = x[k];
+  }
+  const ordem = (sid) => (sid === 'rotina' ? 1e6 : sid === 'bh' ? 1e6 + 1 : cacheSistemas.find((s) => s.id === sid)?.ordem ?? 1e5);
+  for (const g of grupos) {
+    g.pedidos.sort((a, b) => ordem(a.sistema) - ordem(b.sistema));
+    g.ids = g.pedidos.map((x) => x.id);
+    g.sistemas_nome = g.pedidos.map((x) => x.sistema_nome);
+    g.mensagens = [...new Set(g.pedidos.map((x) => (x.mensagem || '').trim()).filter(Boolean))];
+    g.tem_login = g.pedidos.some((x) => x.tem_login);
+    g.senha_propria = g.pedidos.some((x) => x.senha_propria);
+  }
+  return grupos;
+}
+
+function situacaoLogin(g, existe) {
+  if (g.senha_propria) return '<span class="tag t-ok" title="A pessoa escolheu a senha ao pedir. O login libera quando você aprovar.">' + ic('lock-check') + ' Senha criada por ela</span>';
+  if (g.tem_login || existe?.tem_login) return '<span class="tag t-blue">Já tem login</span>';
+  return '<span class="tag t-gold" title="Pedido feito sem senha: ao aprovar, sai uma senha provisória para você mandar.">' + ic('key') + ' Gera senha provisória</span>';
+}
+
+function cartaoPedidoHTML(g, existe, i) {
+  const sug = sugestaoPedido(g, existe);
+  g.sug = sug;
+  const linhas = g.pedidos.map((x) => {
+    const s = cacheSistemas.find((y) => y.id === x.sistema) || {};
+    const logo = `<div class="mini-logo" style="--cor:${esc(s.cor || '#2A6BB0')}">${ic(s.icone || 'apps')}</div>`;
+    const marca = `<label class="ped-marca" title="Desmarque para não liberar este sistema"><input type="checkbox" data-lib checked></label>`;
+    if (x.sistema === 'rotina' || x.sistema === 'bh') {
+      const falta = sug.faltas[x.sistema];
+      const txt = x.sistema === 'rotina' ? textoRotina(sug.rh?.rotina) : textoBH(sug.rh?.bh, sug.colab);
+      return `<div class="ped-linha" data-s="${esc(x.sistema)}">${marca}<div class="nome">${logo}<b>${esc(x.sistema_nome)}</b></div>
+        <div class="ped-resumo ${falta ? 'falta' : ''}">${falta ? ic('alert-triangle') + ' ' + esc(falta) : esc(txt)}</div></div>`;
+    }
+    const a = sug.acessos[x.sistema];
+    const base1 = a.bases && a.bases.length === 1 ? a.bases[0] : '';
+    return `<div class="ped-linha" data-s="${esc(x.sistema)}">${marca}<div class="nome">${logo}<b>${esc(x.sistema_nome)}</b></div>
+      <select class="input" data-nivel>${['ver', 'editar', 'admin'].map((n) => `<option value="${n}" ${a.nivel === n ? 'selected' : ''}>${NIVEL_NOME[n]}</option>`).join('')}</select>
+      <select class="input" data-bases><option value="">Todas as bases</option>${BASES.map((b) => `<option ${base1 === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div>`;
+  }).join('');
+  const quem = [g.email, g.base, g.funcao, g.matricula ? 'matrícula ' + g.matricula : ''].filter(Boolean).map(esc).join(' · ');
+  return `<div class="card ped-card entra" style="--i:${i}" data-e="${esc(g.email)}">
+    <div class="ped-topo"><div class="avatar">${esc(iniciais(g.nome || g.email))}</div>
+      <div style="flex:1;min-width:0"><b>${esc(g.nome || g.email)}</b><div class="small muted">${quem}</div></div>
+      <div class="ped-quando">${situacaoLogin(g, existe)}<span class="small muted">${dataHoraBR(g.criado_em)}</span></div></div>
+    ${g.mensagens.length ? `<div class="ped-msg">“${esc(g.mensagens.join(' / '))}”</div>` : ''}
+    <div class="ped-linhas">${linhas}</div>
+    <div class="ped-acoes"><button class="btn btn-perigo btn-mini" data-rec>${ic('x')} Recusar</button><span class="sp"></span>
+      <button class="btn btn-mini" data-aj>${ic('adjustments')} Ajustar</button>
+      <button class="btn btn-verde btn-mini" data-ok>${ic('check')} Aprovar ${g.pedidos.length > 1 ? 'tudo' : ''}</button></div>
+  </div>`;
+}
+
 async function telaPedidos(corpo) {
-  const [{ data, error }] = await Promise.all([sb.rpc('central_listar_pedidos'), carregarRH()]);
+  const [{ data, error }, rp] = await Promise.all([sb.rpc('central_listar_pedidos'), sb.rpc('central_listar_pessoas'), carregarRH()]);
   if (error) throw error;
-  atualizarPedidos();
-  if (!data.length) { corpo.innerHTML = `<div class="card">${vazio('Nenhum pedido aguardando. Tudo em dia.', 'circle-check')}</div>`; return; }
-  // Rotina e Banco de Horas pedidos juntos pela mesma pessoa aparecem num cartão só
-  const rhDe = (x) => ['rotina', 'bh'].includes(x.sistema);
-  const cartoes = data.filter((p, i) => !rhDe(p) || data.findIndex((x) => x.email === p.email && rhDe(x)) === i)
-    .map((p) => (rhDe(p) ? { ...p, sistema_nome: data.filter((x) => x.email === p.email && rhDe(x)).map((x) => x.sistema_nome).join(' e ') } : p));
-  corpo.innerHTML = `<div class="grade g2">${cartoes.map((p, i) => {
-    const s = cacheSistemas.find((x) => x.id === p.sistema) || {};
-    const ehPortal = s.tipo === 'portal';
-    return `<div class="card entra" style="--i:${i}" data-id="${p.id}">
-      <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px"><div class="avatar">${esc(iniciais(p.nome || p.email))}</div>
-        <div style="flex:1;min-width:0"><b>${esc(p.nome || p.email)}</b><div class="small muted">${esc(p.email)}${p.base ? ' · ' + esc(p.base) : ''}${p.funcao ? ' · ' + esc(p.funcao) : ''}</div></div>
-        <span class="tag ${p.tem_login ? 't-ok' : 't-gold'}">${p.tem_login ? 'Já tem login' : 'Login novo'}</span></div>
-      <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><div class="mini-logo icone-prev" style="width:34px;height:34px;font-size:18px;background:${esc(s.cor || '#2A6BB0')}">${ic(s.icone || 'apps')}</div><b>${esc(p.sistema_nome)}</b><span class="small muted" style="margin-left:auto">${dataHoraBR(p.criado_em)}</span></div>
-      ${p.mensagem ? `<div class="small" style="background:var(--surface-2);border-radius:10px;padding:8px 10px;margin-bottom:10px">“${esc(p.mensagem)}”</div>` : ''}
-      ${ehPortal ? `<div class="small muted" style="margin-bottom:10px">${p.matricula ? 'Matrícula ' + esc(p.matricula) + ' · ' : ''}Ao aprovar, você escolhe o perfil e a base na tela da pessoa.</div>
-        <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-perigo btn-mini" data-rec>${ic('x')} Recusar</button><button class="btn btn-verde btn-mini" data-rh>${ic('user-check')} Aprovar…</button></div>`
-      : `<div class="linha2"><div class="campo"><label>Nível</label><select class="input" data-nivel><option value="ver">Ver</option><option value="editar">Editar</option><option value="admin">Admin</option></select></div>
-        <div class="campo"><label>Bases</label><select class="input" data-bases><option value="">Todas</option>${BASES.map((b) => `<option ${p.base === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div></div>
-        <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn btn-perigo btn-mini" data-rec>${ic('x')} Recusar</button><button class="btn btn-verde btn-mini" data-ok>${ic('check')} Aprovar</button></div>`}
-    </div>`;
-  }).join('')}</div>`;
+  if (rp?.data) cachePessoas = rp.data;
+  const grupos = agruparPedidos(data || []);
+  const existeDe = (email) => cachePessoas.find((x) => x.email === email) || null;
+  const contar = () => {
+    const n = $$('.ped-card:not(.saindo)', corpo).length;
+    App.pedidos = n;
+    const b = $('#n-pedidos'); if (b) { b.textContent = n; b.classList.toggle('hidden', !n); }
+    const aba = $('.aba[data-a="pedidos"]');
+    if (aba) { let t = $('.n', aba); if (!t && n) { t = document.createElement('span'); t.className = 'n'; aba.appendChild(t); } if (t) { t.textContent = n; t.classList.toggle('hidden', !n); } }
+    if (!$$('.ped-card', corpo).length) corpo.innerHTML = `<div class="card">${vazio('Nenhum pedido aguardando. Tudo em dia.', 'circle-check')}</div>`;
+  };
+  if (!grupos.length) { contar(); return; }
+  corpo.innerHTML = `<div class="small muted" style="margin-bottom:12px">${ic('info-circle')} Um cartão por pessoa, com tudo o que ela pediu e a sugestão de acesso já preenchida. Confira e clique em Aprovar; para mexer em perfil, base ou matrícula, use Ajustar.</div>
+    <div class="grade g2 ped-grade">${grupos.map((g, i) => cartaoPedidoHTML(g, existeDe(g.email), i)).join('')}</div>`;
+  contar();
+
+  // o cartão sai na hora; se der erro, ele volta
+  const sair = (card) => { card.classList.add('saindo'); contar(); };
+  const voltar = (card) => { card.classList.remove('saindo'); contar(); };
+  const remover = (card) => { card.classList.add('fora'); setTimeout(() => { card.remove(); contar(); }, 260); };
+
+  corpo.onchange = (e) => {
+    const l = e.target.closest('.ped-linha');
+    if (l && e.target.matches('[data-lib]')) l.classList.toggle('off', !e.target.checked);
+  };
   corpo.onclick = async (e) => {
-    const card = e.target.closest('[data-id]'); if (!card) return;
-    const id = Number(card.dataset.id); const p = data.find((x) => x.id === id);
-    if (e.target.closest('[data-rh]')) {
-      if (!cachePessoas.length) { const r = await sb.rpc('central_listar_pessoas'); cachePessoas = r.data || []; }
-      const existe = cachePessoas.find((x) => x.email === p.email) || null;
-      // a pessoa pode ter pedido Rotina e Banco de Horas juntos: a tela já sugere os dois
-      const sistemas = data.filter((x) => x.email === p.email && rhDe(x)).map((x) => x.sistema);
-      editarPessoa(existe, cacheSistemas.filter((s) => s.tipo !== 'portal' && s.ativo), { ...cartoes.find((x) => x.id === p.id), sistemas });
+    const card = e.target.closest('.ped-card'); if (!card || card.classList.contains('saindo')) return;
+    const g = grupos.find((x) => x.email === card.dataset.e); if (!g) return;
+    const existe = existeDe(g.email);
+
+    if (e.target.closest('[data-aj]')) {
+      g.aoDecidir = () => remover(card);
+      editarPessoa(existe, cacheSistemas.filter((s) => s.tipo !== 'portal' && s.ativo), g);
       return;
     }
-    if (e.target.closest('[data-ok]')) {
-      const b = $('[data-bases]', card).value;
-      try {
-        const r = await chamarFuncao({ acao: 'aprovar', id, nivel: $('[data-nivel]', card).value, bases: b ? [b] : null });
-        if (r.criado) mostrarSenha(p.nome || p.email, p.email, r); else toast('Acesso liberado.');
-        telaPedidos(corpo);
-      } catch (err) { toast(erroMsg(err), 'erro'); }
-    }
+
     if (e.target.closest('[data-rec]')) {
-      const m = abrirModal({ titulo: 'Recusar pedido', corpo: '<div class="campo"><label>Motivo (opcional)</label><input class="input" id="mot" maxlength="200"></div>', rodape: '<button class="btn" data-fechar>Cancelar</button><button class="btn btn-perigo" id="rok">Recusar</button>' });
+      const m = abrirModal({ titulo: 'Recusar pedido', icone: 'x', corpo: `<p style="margin-top:0">Recusar tudo o que <b>${esc(g.nome || g.email)}</b> pediu (${esc(g.sistemas_nome.join(', '))})?</p><div class="campo"><label>Motivo (opcional)</label><input class="input" id="mot" maxlength="200"></div>`, rodape: '<button class="btn" data-fechar>Cancelar</button><button class="btn btn-perigo" id="rok">Recusar</button>' });
       $('#rok', m).onclick = async () => {
-        const ids = rhDe(p) ? data.filter((x) => x.email === p.email && rhDe(x)).map((x) => x.id) : [id];
-        for (const i of ids) {
-          const { error } = await sb.rpc('central_recusar_pedido', { p_id: i, p_motivo: $('#mot', m).value });
-          if (error) return toast(erroMsg(error), 'erro');
+        const motivo = $('#mot', m).value; fecharModal(); sair(card);
+        for (const id of g.ids) {
+          const { error: er } = await sb.rpc('central_recusar_pedido', { p_id: id, p_motivo: motivo });
+          if (er) { voltar(card); return toast(erroMsg(er), 'erro'); }
         }
-        fecharModal(); toast('Pedido recusado.'); telaPedidos(corpo);
+        remover(card); toast('Pedido recusado.');
       };
+      return;
+    }
+
+    if (e.target.closest('[data-ok]')) {
+      const sug = g.sug; const acessos = {}; const rhD = {};
+      let algum = false; const faltando = [];
+      for (const l of $$('.ped-linha', card)) {
+        const sid = l.dataset.s; const lib = $('[data-lib]', l).checked;
+        if (sid === 'rotina' || sid === 'bh') {
+          if (!lib) continue;
+          if (sug.faltas[sid]) faltando.push(sid === 'rotina' ? 'Rotina: ' + sug.faltas[sid] : 'Banco de Horas: ' + sug.faltas[sid]);
+          rhD[sid] = sug.rh[sid]; algum = true;
+        } else {
+          const b = $('[data-bases]', l).value;
+          acessos[sid] = lib ? { nivel: $('[data-nivel]', l).value, bases: b ? [b] : null } : null;
+          if (lib) algum = true;
+        }
+      }
+      if (!algum) return toast('Nada marcado. Para negar o pedido, use Recusar.', 'erro');
+      if (faltando.length) {
+        toast(faltando.join(' · ') + '. Complete aqui e aprove.', 'erro');
+        g.aoDecidir = () => remover(card);
+        return editarPessoa(existe, cacheSistemas.filter((s) => s.tipo !== 'portal' && s.ativo), g);
+      }
+      let rh;
+      if (rhD.rotina || rhD.bh) { rh = { ...rhD }; if (sug.colab || rhD.bh) rh.colaborador_id = sug.colab || null; }
+      sair(card);
+      try {
+        const r = await chamarFuncao({ acao: 'aprovar_pessoa', pessoa: sug.pessoa, acessos, rh, ids: g.ids });
+        remover(card);
+        if (r.criado) mostrarSenha(sug.pessoa.nome, sug.pessoa.email, r);
+        else toast(`${primeiro(sug.pessoa.nome)}: acesso liberado${r.recusados ? ` (${r.recusados} não liberado${r.recusados > 1 ? 's' : ''})` : ''}.`);
+      } catch (err) { voltar(card); toast(erroMsg(err), 'erro'); }
     }
   };
 }

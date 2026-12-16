@@ -130,13 +130,17 @@ function telaLogin(modo = 'entrar', aviso = '') {
       <button class="btn btn-primario" type="submit">${ic('lock-check')} Salvar senha</button>
       <div class="rodape-login"><button type="button" class="link-btn" id="sair">Sair</button></div></form>`;
   } else if (modo === 'pedir') {
-    form = `<form class="login-card" id="f"><h2>Pedir acesso</h2><p>Escolha os sistemas. O administrador recebe o pedido e libera o seu login.</p>
+    form = `<form class="login-card" id="f"><h2>Pedir acesso</h2><p>Escolha os sistemas e crie a sua senha. Quando o administrador liberar, é só entrar com o seu e-mail e essa senha.</p>
       <div id="msg"></div>
       <div class="campo"><label>Nome completo</label><input class="input" name="nome" required maxlength="120" autocomplete="name"></div>
       <div class="campo"><label>E-mail corporativo</label><input class="input" type="email" name="email" required placeholder="nome@${esc(CONFIG.DOMINIO_EMAIL)}" autocomplete="email"></div>
-      <div class="linha2"><div class="campo"><label>Base</label><select class="input" name="base"><option value="">—</option>${[...BASES, 'AT Sul', 'Gerência'].map((b) => `<option>${esc(b)}</option>`).join('')}</select></div>
-      <div class="campo"><label>Função</label><input class="input" name="funcao" maxlength="60" placeholder="Líder, controller…"></div></div>
+      <div class="linha2"><div class="campo"><label>Base</label><select class="input" name="base" required><option value="">Escolha</option>${[...BASES, 'AT Sul', 'Gerência'].map((b) => `<option>${esc(b)}</option>`).join('')}</select></div>
+      <div class="campo"><label>Função</label><select class="input" name="funcao" required><option value="">Escolha</option>${['Líder', 'Controller', 'Colaborador', 'Executivo', 'Gerente', 'Outra'].map((b) => `<option>${b}</option>`).join('')}</select></div></div>
       <div class="campo"><label>Sistemas</label><div class="sist-lista" id="sist"><div class="small muted" style="padding:8px">Carregando…</div></div></div>
+      <div class="campo hidden" id="campo-mat"><label>Matrícula (para o Banco de Horas)</label><input class="input" name="matricula" inputmode="numeric" maxlength="12" placeholder="Como aparece no ponto"></div>
+      <div class="linha2"><div class="campo"><label>Crie a sua senha</label><input class="input" type="password" name="s1" required minlength="8" autocomplete="new-password"></div>
+      <div class="campo"><label>Repita a senha</label><input class="input" type="password" name="s2" required minlength="8" autocomplete="new-password"></div></div>
+      <div class="senha-ajuda">Pelo menos 8 caracteres, com letras e números. Se você já tem login, deixe a sua senha de sempre: ela não muda.</div>
       <div class="campo"><label>Mensagem (opcional)</label><input class="input" name="msg" maxlength="300" placeholder="Para que você precisa do acesso"></div>
       <button class="btn btn-ouro" type="submit">${ic('send')} Enviar pedido</button>
       <div class="rodape-login"><button type="button" class="link-btn" id="voltar">Já tenho acesso</button></div></form>`;
@@ -170,14 +174,28 @@ function telaLogin(modo = 'entrar', aviso = '') {
       $('#sist').innerHTML = error ? `<div class="erro-box">${esc(erroMsg(error))}</div>`
         : (data || []).map((s) => `<label class="check"><input type="checkbox" value="${esc(s.id)}"> ${esc(s.nome)} <span class="small muted">· ${esc(s.secao)}</span></label>`).join('');
     });
+    // matrícula só aparece com o Banco de Horas marcado
+    $('#sist').onchange = () => { const bh = !!$('#sist input[value="bh"]:checked'); $('#campo-mat').classList.toggle('hidden', !bh); };
     f.onsubmit = async (e) => {
       e.preventDefault();
       const sist = $$('#sist input:checked').map((i) => i.value);
+      if (!sist.length) return erro('Marque pelo menos um sistema.');
+      const inval = senhaInvalida(f.s1.value); if (inval) return erro(inval);
+      if (f.s1.value !== f.s2.value) return erro('As senhas não conferem.');
       const btn = $('button[type=submit]', f); btn.disabled = true;
-      const { data, error } = await sb.rpc('central_solicitar', { p_nome: f.nome.value, p_email: f.email.value, p_base: f.base.value, p_funcao: f.funcao.value, p_sistemas: sist, p_mensagem: f.msg.value });
-      btn.disabled = false;
-      if (error) return erro(erroMsg(error));
-      telaLogin('entrar', `<div class="ok-box">${data === 'ja_pendente' ? 'Você já tem um pedido aguardando. Assim que for liberado, o administrador manda a sua senha provisória.' : 'Pedido enviado. Quando for liberado, você recebe a senha provisória do administrador.'}</div>`);
+      const corpo = { acao: 'solicitar', nome: f.nome.value, email: f.email.value, base: f.base.value, funcao: f.funcao.value,
+        matricula: sist.includes('bh') ? f.matricula.value : null, sistemas: sist, mensagem: f.msg.value, senha: f.s1.value };
+      let r;
+      try {
+        const { data, error } = await sb.functions.invoke(CONFIG.FUNCAO_ACESSO || 'central-acesso', { body: corpo });
+        if (error) { let m = error.message; try { const j = await error.context.json(); if (j?.erro) m = j.erro; } catch { /* sem corpo */ } throw new Error(m); }
+        if (data?.erro) throw new Error(data.erro);
+        r = data;
+      } catch (err) { btn.disabled = false; return erro(/Failed to send|fetch/i.test(err.message) ? 'Não consegui enviar agora. Tente de novo em instantes.' : err.message); }
+      const txt = !r.enviados ? 'Você já tem um pedido aguardando. Assim que o administrador liberar, é só entrar.'
+        : r.ja_tinha_login ? 'Pedido enviado. Você já tinha login: quando o administrador liberar, entre com a sua senha de sempre.'
+        : 'Pedido enviado. Quando o administrador liberar, entre com o seu e-mail e a senha que você acabou de criar.';
+      telaLogin('entrar', `<div class="ok-box">${esc(txt)}</div>`);
     };
   } else {
     $('#pedir').onclick = () => telaLogin('pedir');
@@ -186,7 +204,7 @@ function telaLogin(modo = 'entrar', aviso = '') {
       const btn = $('button[type=submit]', f); btn.disabled = true;
       const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim().toLowerCase(), password: f.senha.value });
       btn.disabled = false;
-      if (error) return erro(/Invalid login/i.test(error.message) ? 'E-mail ou senha incorretos.' : /banned/i.test(error.message) ? 'Seu acesso está bloqueado. Procure o administrador.' : erroMsg(error));
+      if (error) return erro(/Invalid login/i.test(error.message) ? 'E-mail ou senha incorretos.' : /banned/i.test(error.message) ? 'Seu login ainda não está liberado. Se você acabou de pedir acesso, aguarde a aprovação do administrador.' : erroMsg(error));
       iniciar();
     };
   }
@@ -256,8 +274,8 @@ function montarTopo() {
 async function atualizarPedidos() {
   if (!ehAdmin()) return;
   const { data } = await sb.rpc('central_listar_pedidos');
-  // Rotina e Banco de Horas pedidos juntos pela mesma pessoa contam como um pedido
-  App.pedidos = new Set((data || []).map((x) => (['rotina', 'bh'].includes(x.sistema) ? 'rh:' + x.email : x.id))).size;
+  // um pedido por pessoa, não importa quantos sistemas ela pediu
+  App.pedidos = new Set((data || []).map((x) => x.email)).size;
   const b = $('#n-pedidos'); if (!b) return;
   b.textContent = App.pedidos; b.classList.toggle('hidden', !App.pedidos);
 }
@@ -289,7 +307,7 @@ async function iniciar() {
     return;
   }
   const { data: { session } } = await sb.auth.getSession();
-  if (!session) return telaLogin();
+  if (!session) return telaLogin(/^#\/?pedir/.test(location.hash) ? 'pedir' : 'entrar');
   try { await carregarSessao(); } catch (e) { return telaLogin('entrar', `<div class="erro-box">${esc(erroMsg(e))}</div>`); }
   if (!App.eu?.cadastrado) {
     await sb.auth.signOut();
