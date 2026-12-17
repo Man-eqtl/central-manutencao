@@ -1,5 +1,5 @@
 /* =====================================================================
-   Auditoria, Ausências e Administração
+   Auditoria e Administração
    ===================================================================== */
 'use strict';
 
@@ -139,57 +139,7 @@ Paginas.auditoria = async (alvo) => {
   await buscar();
 };
 
-/* ---------------- Ausências ---------------- */
-Paginas.ausencias = async (alvo) => {
-  // quem posso lançar: gestores, a equipe toda; o líder, os controllers da base dele
-  const lideres = ehGestor() ? lideresVisiveis() : meusControllers();
-  alvo.innerHTML = `
-    <div class="pagina-cab"><div><h1>Ausências</h1><p>Folga, férias, atestado ou treinamento: os dias lançados não contam na aderência. Folga de dia inteiro aprovada no Banco de Horas entra sozinha.</p></div>
-      <button class="btn btn-primario" id="as-novo">${ic('mais')} Lançar ausência</button></div>
-    <div class="card"><div class="filtros"><div class="campo"><label>Mostrar</label><select class="input" id="as-filtro"><option value="futuras">De hoje em diante</option><option value="todas">Todas</option></select></div></div></div>
-    <div id="as-corpo" class="mt"></div>`;
-  const corpo = alvo.querySelector('#as-corpo');
-  const buscar = async () => {
-    carregando(corpo);
-    let q = sb.from('rotina_ausencias').select('*').order('data_inicio', { ascending: false });
-    if (alvo.querySelector('#as-filtro').value === 'futuras') q = q.gte('data_fim', hojeSP());
-    const { data, error } = await q;
-    if (error) throw error;
-    corpo.innerHTML = data.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Pessoa</th><th>Período</th><th>Motivo</th><th>Observação</th><th>Lançado por</th><th></th></tr></thead><tbody>
-      ${data.map((a) => { const u = usuarioPorId(a.usuario_id); const dias = diasUteis(a.data_inicio, a.data_fim).length; return `<tr>
-        <td class="nowrap"><b>${esc(u?.nome || '?')}</b><div class="small muted">${esc(PERFIL_ROT[u?.perfil] || '')}${u?.base || u?.regional ? ' · ' + esc(u.base || u.regional) : ''}</div></td>
-        <td class="nowrap">${fmtData(a.data_inicio)}${a.data_fim !== a.data_inicio ? ` a ${fmtData(a.data_fim)}` : ''}<div class="small muted">${dias} dia(s) útil(eis)</div></td>
-        <td>${esc(a.motivo)}${a.folga_id ? ' <span class="chip">vinda do Banco de Horas</span>' : ''}</td><td class="small">${esc(a.observacao || '')}</td><td class="small muted">${esc(a.lancado_por || '')}</td>
-        <td class="r">${a.folga_id ? '<span class="small muted" title="Para mudar, altere a folga no Banco de Horas">pelo BH</span>' : lideres.some((x) => x.id === a.usuario_id) ? `<button class="icone-btn" data-apagar="${a.id}" title="Apagar">${ic('lixo')}</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div>`
-      : `<div class="card">${vazio('Nenhuma ausência lançada.', 'ausencia')}</div>`;
-    corpo.querySelectorAll('[data-apagar]').forEach((b) => b.onclick = async () => {
-      if (!(await confirmar('Apagar esta ausência? Os dias voltam a contar na aderência.', { ok: 'Apagar', perigo: true }))) return;
-      const { error: e2 } = await sb.from('rotina_ausencias').delete().eq('id', Number(b.dataset.apagar));
-      if (e2) return toast(erroMsg(e2), 'erro');
-      toast('Ausência apagada.'); buscar();
-    });
-  };
-  alvo.querySelector('#as-filtro').onchange = buscar;
-  alvo.querySelector('#as-novo').onclick = () => {
-    const h = hojeSP();
-    const m = abrirModal({
-      titulo: 'Lançar ausência',
-      corpo: `<div class="campo"><label>Pessoa</label><select class="input" id="as-u">${lideres.map((u) => `<option value="${u.id}">${esc(u.nome)} · ${esc(PERFIL_ROT[u.perfil] || '')}${u.base ? ' · ' + esc(u.base) : ''}</option>`).join('')}</select></div>
-        <div class="linha-campos"><div class="campo"><label>De</label><input type="date" class="input" id="as-de" value="${h}"></div><div class="campo"><label>Até</label><input type="date" class="input" id="as-ate" value="${h}"></div></div>
-        <div class="campo"><label>Motivo</label><select class="input" id="as-mot">${['Folga', 'Férias', 'Atestado', 'Treinamento', 'Outro'].map((x) => `<option>${x}</option>`).join('')}</select></div>
-        <div class="campo"><label>Observação</label><input class="input" id="as-obs"></div>`,
-      rodape: '<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="as-ok">Salvar</button>',
-    });
-    m.querySelector('#as-ok').onclick = async () => {
-      const de = m.querySelector('#as-de').value; const ate = m.querySelector('#as-ate').value;
-      if (!de || !ate || ate < de) return toast('Confira as datas.', 'erro');
-      const { error } = await sb.from('rotina_ausencias').insert({ usuario_id: m.querySelector('#as-u').value, data_inicio: de, data_fim: ate, motivo: m.querySelector('#as-mot').value, observacao: m.querySelector('#as-obs').value.trim() || null, lancado_por: App.eu.email });
-      if (error) return toast(erroMsg(error), 'erro');
-      fecharModal(); toast('Ausência lançada.', 'ok'); buscar();
-    };
-  };
-  await buscar();
-};
+/* Ausências: ficam em comum-rh/js/ausencias.js (valem para a Rotina e o Banco de Horas) */
 
 /* ---------------- Administração ---------------- */
 const stAdm = { aba: 'atividades', dia: 1 };
