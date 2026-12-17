@@ -19,8 +19,12 @@ const stBH = { aba: 'pessoas', regional: '', base: '', sit: '', busca: '', de: n
 
 const bhPodeEditar = () => ['administrador', 'executivo'].includes(App.bh?.perfil);
 const bhEhAdmin = () => App.bh?.perfil === 'administrador';
-const fmtN = (v, c = 1) => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: c, maximumFractionDigits: c === 0 ? 0 : 2 });
-const fmtH = (v, c = 0) => `${fmtN(v, c)} h`;
+// horas sempre em horas e minutos (7,5 → 7h30; −0,44 → −0h26), como a turma lê no ponto
+const fmtN = (v) => {
+  const n = Number(v || 0); const t = Math.round(Math.abs(n) * 60); const h = Math.floor(t / 60); const m = t % 60;
+  return `${n < 0 && t > 0 ? '-' : ''}${h}h${m ? String(m).padStart(2, '0') : ''}`;
+};
+const fmtH = (v) => fmtN(v);
 const sg = (v) => (v > 0.005 ? '+' : '') + fmtN(v);
 const clsSaldo = (v) => (v < -0.005 ? 'bh-neg' : v > 0.005 ? 'bh-pos' : '');
 function nomeBonito(s) {
@@ -48,15 +52,20 @@ function carregarXLSX() {
 /* ---------- dados ---------- */
 async function bhCarregar(forcar = false) {
   if (!forcar && BH.dados && Date.now() - BH.quando < 120000) return BH.dados;
-  const [pessoas, folgas, un, fer, par, jor] = await Promise.all([
+  const [pessoas, folgas, un, fer, par, jor, aus] = await Promise.all([
     buscarTudo(() => sb.from('v_colaborador').select('*').order('nome').order('id')),
     buscarTudo(() => sb.from('folga').select('id,colaborador_id,data,modalidade,horas_previstas,horas_realizadas,status,justificativa,versao,origem,pedido_em,decidido_em,decisao_motivo,cancelado_por,cancelado_em').order('data').order('id')),
     sb.from('unidade').select('id,nome,tipo,pai_id,responsavel').order('id'),
     sb.from('feriado').select('data,nome,unidade_id').order('data'),
     sb.from('parametro').select('chave,unidade_id,valor'),
     sb.from('jornada').select('*'),
+    sb.from('rh_ausencia').select('id,colaborador_id,data_inicio,data_fim,motivo,status').in('status', ['pendente', 'aprovada']).not('colaborador_id', 'is', null),
   ]);
   for (const r of [un, fer, par, jor]) if (r.error) throw r.error;
+  // ausências (atestado, treinamento...): um item por dia, só de quem tem cadastro no BH
+  if (aus.error) console.warn('Ausências indisponíveis:', aus.error.message);
+  const ausDias = [];
+  (aus.data || []).forEach((a) => { for (let d = a.data_inicio; d <= a.data_fim; d = addDias(d, 1)) ausDias.push({ colaborador_id: a.colaborador_id, data: d, motivo: a.motivo, status: a.status }); });
   const num = (v) => (v == null ? null : Number(v));
   pessoas.forEach((p) => { for (const k of ['jornada_horas', 'saldo_atual', 'horas_programadas', 'saldo_projetado', 'folgas_pendentes', 'folgas_programadas']) p[k] = num(p[k]) ?? 0; });
   folgas.forEach((f) => { f.horas_previstas = num(f.horas_previstas); f.horas_realizadas = num(f.horas_realizadas); });
@@ -69,7 +78,7 @@ async function bhCarregar(forcar = false) {
   BH.dados = {
     pessoas: pessoas.filter((p) => p.ativo !== false), todas: pessoas, folgas, unidades,
     feriados: fer.data, jornadas: jor.data.map((j) => ({ ...j, horas_dia: Number(j.horas_dia), horas_meio_periodo: Number(j.horas_meio_periodo) })),
-    elevado, limites, nomeUn,
+    elevado, limites, nomeUn, ausDias,
   };
   BH.quando = Date.now();
   return BH.dados;
@@ -85,6 +94,13 @@ function bhFeriadosPessoa(D, p) {
   });
   return m;
 }
+// ausências de uma pessoa por dia: { 'AAAA-MM-DD': { motivo, status } }
+function bhAusPessoa(D, id) {
+  const m = {};
+  (D.ausDias || []).forEach((a) => { if (a.colaborador_id === id && (!m[a.data] || a.status === 'aprovada')) m[a.data] = a; });
+  return m;
+}
+const bhAusTxt = (a) => `${a.motivo}${a.status === 'pendente' ? ' (aguardando)' : ''}`;
 function bhDiasPeriodo(de, ate, comFolga) {
   const out = [];
   for (let d = de; d <= ate; d = addDias(d, 1)) if (ehUtil(d) || comFolga.has(d)) out.push(d);
@@ -116,14 +132,15 @@ function bhCalcular(D, st) {
   // concentração: dia × regional acima do limite
   const conc = {};
   const cont = {};
-  validas.forEach((f) => { const p = porId.get(f.colaborador_id); if (!p) return; const k = `${f.data}|${p.regional}`; (cont[k] ||= new Set()).add(f.colaborador_id); });
+  const ausP = (D.ausDias || []).filter((a) => a.data >= st.de && a.data <= st.ate && porId.has(a.colaborador_id));
+  [...validas, ...ausP].forEach((f) => { const p = porId.get(f.colaborador_id); if (!p) return; const k = `${f.data}|${p.regional}`; (cont[k] ||= new Set()).add(f.colaborador_id); });
   Object.entries(cont).forEach(([k, s]) => {
     const [d, g] = k.split('|'); const lim = D.limites[g];
     if (lim && s.size >= lim) (conc[d] ||= []).push(`${g}: ${s.size} pessoas, limite ${lim}`);
   });
   const aConfirmar = D.folgas.filter((f) => ids.has(f.colaborador_id) && BH_APROVADAS.includes(f.status) && f.data < hoje);
   const pedidos = D.folgas.filter((f) => ids.has(f.colaborador_id) && f.status === 'pendente');
-  return { escopo, P, validas, conc, aConfirmar, pedidos, ids, porId };
+  return { escopo, P, validas, conc, aConfirmar, pedidos, ids, porId, ausP };
 }
 
 /* ---------- Página: Painel do Banco de Horas ---------- */
@@ -183,8 +200,8 @@ Paginas.bh = async (alvo) => {
     const N = P.filter((p) => p.sit === 'neg'); const Z = P.filter((p) => p.sit === 'zero'); const S = P.filter((p) => p.sit === 'pos');
     const soma = (l, k) => l.reduce((s, p) => s + p[k], 0);
     const pontos = [];
-    const nElev = P.filter((p) => p.saldo_atual >= D.elevado).length;
-    if (nElev) pontos.push(`<b>${nElev}</b> com saldo elevado (a partir de ${fmtN(D.elevado, 0)} h)`);
+    const nElev = P.filter((p) => p.apos >= D.elevado).length;
+    if (nElev) pontos.push(`<b>${nElev}</b> com saldo elevado: ${fmtN(D.elevado)} ou mais mesmo depois das folgas programadas`);
     if (N.length) pontos.push(`<b>${N.length}</b> ficam com horas faltando se as folgas do período forem cumpridas`);
     const nNeg = P.filter((p) => p.saldo_atual < 0).length;
     if (nNeg) pontos.push(`<b>${nNeg}</b> já estão com saldo negativo`);
@@ -219,8 +236,8 @@ Paginas.bh = async (alvo) => {
 /* ----- aba Pessoas ----- */
 function bhTabela(lista, cor) {
   if (!lista.length) return '<div class="small muted">Ninguém nesta situação com os filtros atuais.</div>';
-  return `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Colaborador</th><th>Base</th><th class="r">Saldo atual</th><th class="r">Folgas (h)</th><th class="r">Dias de folga</th><th class="r">Saldo após</th></tr></thead><tbody>
-    ${lista.map((p) => `<tr class="clicavel" data-ficha="${p.id}"><td><b>${esc(nomeBonito(p.nome))}</b>${p.saldo_atual >= BH.dados.elevado ? ' <span class="chip" style="background:#FCEBD8;color:#A0520F">saldo elevado</span>' : ''}</td><td>${esc(p.unidade)}</td>
+  return `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Colaborador</th><th>Base</th><th class="r">Saldo atual</th><th class="r">Folgas</th><th class="r">Dias de folga</th><th class="r">Saldo após</th></tr></thead><tbody>
+    ${lista.map((p) => `<tr class="clicavel" data-ficha="${p.id}"><td><b>${esc(nomeBonito(p.nome))}</b>${p.apos >= BH.dados.elevado ? ` <span class="chip" style="background:#FCEBD8;color:#A0520F" title="${esc(`Continua com ${fmtN(p.apos)} depois das folgas programadas`)}">saldo elevado</span>` : ''}</td><td>${esc(p.unidade)}</td>
       <td class="r num">${fmtN(p.saldo_atual)}</td><td class="r num">${fmtN(p.prog)}</td><td class="r num">${p.qt}</td>
       <td class="r num" style="color:${cor};font-weight:700">${sg(p.apos)}</td></tr>`).join('')}</tbody></table></div>`;
 }
@@ -269,6 +286,8 @@ function bhAbaDias(el, D, C) {
   const v = C.validas.filter((f) => ids.has(f.colaborador_id));
   const porDia = {};
   v.forEach((f) => { const p = porId.get(f.colaborador_id); (porDia[f.data] ||= []).push({ g: p.regional, n: nomeBonito(p.nome), u: p.unidade, h: f.horas_previstas }); });
+  const ausV = (C.ausP || []).filter((a) => ids.has(a.colaborador_id) && !v.some((f) => f.colaborador_id === a.colaborador_id && f.data === a.data));
+  ausV.forEach((a) => { const p = porId.get(a.colaborador_id); (porDia[a.data] ||= []).push({ g: p.regional, n: nomeBonito(p.nome), u: p.unidade, aus: bhAusTxt(a) }); });
   Object.values(porDia).forEach((l) => l.sort((a, b) => a.g.localeCompare(b.g) || a.n.localeCompare(b.n)));
   const dias = bhDiasPeriodo(stBH.de, stBH.ate, new Set(Object.keys(porDia)));
   if (!dias.length) { el.innerHTML = `<div class="card">${vazio('Nenhum dia no período escolhido.', 'cal')}</div>`; return; }
@@ -283,7 +302,7 @@ function bhAbaDias(el, D, C) {
     const cls = ['bh-d', semanaSeg(d) >= 5 ? 'we' : '', d < stBH.de || d > stBH.ate ? 'out' : '', d === stBH.dia ? 'on' : '', C.conc[d] ? 'conc' : ''].join(' ');
     const rot = Number(d.slice(8, 10)) + (d.slice(8, 10) === '01' && d > ini ? `/${BH_MES[Number(d.slice(5, 7)) - 1]}` : '');
     const ferTxt = nac.has(d) ? '<span class="bh-fer">Feriado</span>' : loc.has(d) ? '<span class="bh-fer">Feriado local</span>' : '';
-    cel.push(`<div class="${cls}" data-dia="${d}" ${C.conc[d] ? `title="${esc(C.conc[d].join('; '))}"` : ''}><div class="bh-top"><span>${rot}</span><b>${quem.length || ''}</b></div>${ferTxt}<div class="bh-sq">${quem.map((q) => `<i style="background:${cores[q.g]}" title="${esc(q.n)}"></i>`).join('')}</div></div>`);
+    cel.push(`<div class="${cls}" data-dia="${d}" ${C.conc[d] ? `title="${esc(C.conc[d].join('; '))}"` : ''}><div class="bh-top"><span>${rot}</span><b>${quem.length || ''}</b></div>${ferTxt}<div class="bh-sq">${quem.map((q) => (q.aus ? `<i class="au" style="border-color:${cores[q.g]}" title="${esc(`${q.n} · ${q.aus}`)}"></i>` : `<i style="background:${cores[q.g]}" title="${esc(q.n)}"></i>`)).join('')}</div></div>`);
   }
   const quem = (porDia[stBH.dia] || []).slice().sort((a, b) => a.u.localeCompare(b.u) || a.n.localeCompare(b.n));
   const porBase = {}; quem.forEach((q) => (porBase[q.u] ||= []).push(q));
@@ -291,19 +310,19 @@ function bhAbaDias(el, D, C) {
   const linhas = [];
   grupos.forEach((g) => {
     const bs = [...new Set(P.filter((p) => p.regional === g).map((p) => p.unidade))].sort();
-    const contar = (filtro) => dias.map((d) => new Set((v.filter((f) => f.data === d && filtro(porId.get(f.colaborador_id)))).map((f) => f.colaborador_id)).size);
+    const contar = (filtro) => dias.map((d) => new Set([...v, ...ausV].filter((f) => f.data === d && filtro(porId.get(f.colaborador_id))).map((f) => f.colaborador_id)).size);
     linhas.push(['rg', g, contar((p) => p.regional === g)]);
     if (!(bs.length === 1 && bs[0] === g)) bs.forEach((b) => linhas.push(['bs', b, contar((p) => p.unidade === b)]));
   });
   const mx = Math.max(1, ...linhas.flatMap((l) => l[2]));
   const cab = dias.map((d) => `<th class="${nac.has(d) ? 'h' : ''}">${Number(d.slice(8, 10))}<br>${BH_SEM[semanaSeg(d)]}</th>`).join('');
-  el.innerHTML = `<div class="card"><div class="card-tit">Calendário de folgas</div><div class="card-sub">Cada quadradinho é uma pessoa de folga, na cor da regional. Passe o mouse para ver o nome; clique no dia para ver quem folga.</div>
-      <div class="bh-lg">${grupos.map((g) => `<span><i style="background:${cores[g]}"></i>${esc(g)}</span>`).join('')}<span><i style="background:#FBE7E5;border:1px solid ${BH_COR.vermelho}"></i>Concentração acima do limite</span></div>
+  el.innerHTML = `<div class="card"><div class="card-tit">Calendário de folgas</div><div class="card-sub">Cada quadradinho é uma pessoa fora, na cor da regional: cheio é folga, vazado é ausência (atestado, treinamento, férias...). Passe o mouse para ver o nome; clique no dia para ver quem está fora.</div>
+      <div class="bh-lg">${grupos.map((g) => `<span><i style="background:${cores[g]}"></i>${esc(g)}</span>`).join('')}<span><i style="background:#fff;border:2px solid #6A45A8;box-sizing:border-box"></i>Ausência</span><span><i style="background:#FBE7E5;border:1px solid ${BH_COR.vermelho}"></i>Concentração acima do limite</span></div>
       <div class="bh-cal">${BH_SEM.map((s) => `<div class="bh-h">${s}</div>`).join('')}${cel.join('')}</div></div>
-    <div class="card mt"><div class="card-tit">${rotDia(stBH.dia)} · ${quem.length} ${quem.length === 1 ? 'pessoa' : 'pessoas'} de folga</div>
+    <div class="card mt"><div class="card-tit">${rotDia(stBH.dia)} · ${quem.length} ${quem.length === 1 ? 'pessoa fora' : 'pessoas fora'}</div>
       ${C.conc[stBH.dia] ? `<div class="alerta warn" style="margin:8px 0">${ic('alerta')} Concentração acima do limite: ${esc(C.conc[stBH.dia].join('; '))}</div>` : ''}
-      ${quem.length ? `<ul class="bh-lista">${Object.entries(porBase).map(([b, l]) => `<li><b>${esc(b)}:</b> ${l.map((q) => `${esc(q.n)} (${fmtN(q.h)} h)`).join(', ')}</li>`).join('')}</ul>` : '<div class="small muted">Ninguém de folga neste dia.</div>'}</div>
-    <div class="card mt"><div class="card-tit">Folgas por base e dia</div><div class="card-sub">Quanto mais escuro, mais gente da base de folga no dia.</div>
+      ${quem.length ? `<ul class="bh-lista">${Object.entries(porBase).map(([b, l]) => `<li><b>${esc(b)}:</b> ${l.map((q) => (q.aus ? `${esc(q.n)} (<span style="color:#6A45A8">${esc(q.aus.toLowerCase())}</span>)` : `${esc(q.n)} (${fmtN(q.h)})`)).join(', ')}</li>`).join('')}</ul>` : '<div class="small muted">Ninguém fora neste dia.</div>'}</div>
+    <div class="card mt"><div class="card-tit">Pessoas fora por base e dia</div><div class="card-sub">Folgas e ausências. Quanto mais escuro, mais gente da base fora no dia.</div>
       <div class="bh-scroll"><table class="bh-hm"><thead><tr><th></th>${cab}</tr></thead><tbody>
       ${linhas.map(([t, r, vals]) => `<tr class="${t}"><td class="rl">${esc(r)}</td>${vals.map((x) => { const a = x ? Math.round((x / mx) * 85) : 0; return `<td class="c" style="background:${x ? `color-mix(in srgb, ${BH_COR.azul} ${Math.max(14, a)}%, #fff)` : '#F1F3F6'};color:${a > 45 ? '#fff' : '#1D2433'}">${x || ''}</td>`; }).join('')}</tr>`).join('')}
       </tbody></table></div></div>`;
@@ -322,13 +341,14 @@ function bhAbaEscala(el, D, C, { recarregar }) {
     .forEach((p) => (grupos[p.unidade === p.regional ? p.unidade : `${p.unidade} · ${p.regional}`] ||= []).push(p));
   const cab = dias.map((d) => `<th class="${nac.has(d) ? 'h' : ''}">${Number(d.slice(8, 10))}<br>${BH_SEM[semanaSeg(d)]}</th>`).join('');
   el.innerHTML = `<div class="card"><div class="card-tit">Escala de folgas por pessoa</div><div class="card-sub">Uma linha por colaborador e um quadradinho por dia. Passe o mouse para ver as horas; clique no nome para abrir a ficha.</div>
-    <div class="bh-lg"><span><i style="background:${BH_COR.azul}"></i>Folga (dia inteiro)</span><span><i style="background:#4F86B8"></i>Folga em horas</span><span><i style="background:${BH_COR.verde}"></i>Realizada</span><span><i style="background:repeating-linear-gradient(45deg,#7FB8E8 0 3px,#fff 3px 6px);border:1px solid #7FB8E8"></i>Pedido aguardando</span><span><i style="background:#D0D5DD"></i>Feriado</span></div>
+    <div class="bh-lg"><span><i style="background:${BH_COR.azul}"></i>Folga (dia inteiro)</span><span><i style="background:#4F86B8"></i>Folga em horas</span><span><i style="background:${BH_COR.verde}"></i>Realizada</span><span><i style="background:repeating-linear-gradient(45deg,#7FB8E8 0 3px,#fff 3px 6px);border:1px solid #7FB8E8"></i>Pedido aguardando</span><span><i style="background:#D0D5DD"></i>Feriado</span><span><i style="background:#6A45A8"></i>Ausência</span><span><i style="background:repeating-linear-gradient(45deg,#B9A3DE 0 3px,#fff 3px 6px);border:1px solid #B9A3DE"></i>Ausência aguardando</span></div>
     <div class="bh-scroll"><table class="bh-esc"><thead><tr><th></th>${cab}<th style="text-align:right;padding-left:10px">Saldo após</th></tr></thead><tbody>
     ${Object.entries(grupos).map(([tit, ps]) => `<tr class="gb"><td colspan="${dias.length + 2}">${esc(tit)}</td></tr>${ps.map((p) => {
-      const fer = bhFeriadosPessoa(D, p);
+      const fer = bhFeriadosPessoa(D, p); const au = bhAusPessoa(D, p.id);
       return `<tr><td class="rl clicavel" data-ficha="${p.id}">${esc(nomeBonito(p.nome))}</td>${dias.map((d) => {
         const r = idx.get(`${p.id}|${d}`);
-        if (r) { const real = ['realizada', 'parcial'].includes(r.status); return `<td class="c"><i class="${real ? 'ok' : r.status === 'pendente' ? 'pd' : r.modalidade === 'dia' ? 'x' : 'hr'}" title="${esc(`${rotDia(d)} · folga ${fmtN(r.horas_previstas)} h · ${BH_STATUS[r.status].toLowerCase()}`)}"></i></td>`; }
+        if (r) { const real = ['realizada', 'parcial'].includes(r.status); return `<td class="c"><i class="${real ? 'ok' : r.status === 'pendente' ? 'pd' : r.modalidade === 'dia' ? 'x' : 'hr'}" title="${esc(`${rotDia(d)} · folga ${fmtN(r.horas_previstas)} · ${BH_STATUS[r.status].toLowerCase()}`)}"></i></td>`; }
+        if (au[d]) return `<td class="c"><i class="${au[d].status === 'pendente' ? 'aup' : 'au'}" title="${esc(`${rotDia(d)} · ${bhAusTxt(au[d])}`)}"></i></td>`;
         if (fer[d]) return `<td class="c"><i class="f" title="${esc(`${rotDia(d)} · ${fer[d]}`)}"></i></td>`;
         return `<td class="c"><i title="${rotDia(d)}"></i></td>`;
       }).join('')}<td class="sa ${clsSaldo(p.apos)}">${sg(p.apos)}</td></tr>`;
@@ -356,8 +376,8 @@ function bhAbaBases(el, D, C) {
   const mx = Math.max(1, ...itens.map((i) => Math.max(Math.abs(i.saldo), i.folgas)));
   el.innerHTML = `<div class="card"><div class="card-tit">Saldo de BH × folgas programadas</div><div class="card-sub">Quando a barra de folgas passa a de saldo, a base fica com horas faltando.</div>
     <div class="bh-lg"><span><i style="background:${BH_COR.azulClaro}"></i>Saldo de BH</span><span><i style="background:${BH_COR.azul}"></i>Folgas programadas no período</span><span>Número à direita: saldo após as folgas</span></div>
-    <div class="bh-hb">${itens.map((i) => `<div class="lb ${i.rg ? 'rg' : ''}">${esc(i.rot)}</div><div class="tr"><i style="width:${(Math.max(0, i.saldo) / mx) * 100}%;background:${BH_COR.azulClaro}" title="Saldo ${fmtN(i.saldo)} h"></i><i style="width:${(i.folgas / mx) * 100}%;background:${BH_COR.azul}" title="Folgas ${fmtN(i.folgas)} h"></i></div><div class="av ${clsSaldo(i.apos)}">${sg(i.apos)} h</div>`).join('')}</div></div>
-    <div class="tabela-wrap mt"><table class="tabela"><thead><tr><th>Regional / base</th><th class="r">Pessoas</th><th class="r">Saldo atual (h)</th><th class="r">Folgas (h)</th><th class="r">Saldo após (h)</th><th class="r">Com falta</th><th class="r">Faltando (h)</th><th class="r">Com sobra</th><th class="r">Sobrando (h)</th></tr></thead><tbody>
+    <div class="bh-hb">${itens.map((i) => `<div class="lb ${i.rg ? 'rg' : ''}">${esc(i.rot)}</div><div class="tr"><i style="width:${(Math.max(0, i.saldo) / mx) * 100}%;background:${BH_COR.azulClaro}" title="Saldo ${fmtN(i.saldo)}"></i><i style="width:${(i.folgas / mx) * 100}%;background:${BH_COR.azul}" title="Folgas ${fmtN(i.folgas)}"></i></div><div class="av ${clsSaldo(i.apos)}">${sg(i.apos)}</div>`).join('')}</div></div>
+    <div class="tabela-wrap mt"><table class="tabela"><thead><tr><th>Regional / base</th><th class="r">Pessoas</th><th class="r">Saldo atual</th><th class="r">Folgas</th><th class="r">Saldo após</th><th class="r">Com falta</th><th class="r">Faltando</th><th class="r">Com sobra</th><th class="r">Sobrando</th></tr></thead><tbody>
     ${linhas.map((l) => `<tr style="${l.rg ? 'font-weight:700' : ''}${l.total ? ';background:#F7F9FB' : ''}"><td style="${l.rg ? '' : 'padding-left:26px'}">${esc(l.rot)}</td><td class="r num">${l.pessoas}</td><td class="r num">${fmtN(l.saldo)}</td><td class="r num">${fmtN(l.folgas)}</td><td class="r num ${clsSaldo(l.apos)}">${fmtN(l.apos)}</td><td class="r num">${l.comFalta}</td><td class="r num">${fmtN(l.faltando)}</td><td class="r num">${l.comSobra}</td><td class="r num">${fmtN(l.sobrando)}</td></tr>`).join('')}
     </tbody></table></div>`;
 }
@@ -397,7 +417,7 @@ async function bhFicha(id, recarregar) {
   const hoje = hojeSP();
   const fol = D.folgas.filter((f) => f.colaborador_id === id).sort((a, b) => a.data.localeCompare(b.data));
   const ativas = fol.filter((f) => !BH_INATIVA.includes(f.status));
-  const fer = bhFeriadosPessoa(D, p);
+  const fer = bhFeriadosPessoa(D, p); const au = bhAusPessoa(D, id);
   const datas = [...ativas.map((f) => f.data), stBH.de, stBH.ate].sort();
   const ini = inicioMes(datas[0]); const fim = fimMes(datas[datas.length - 1]);
   const mapa = Object.fromEntries(ativas.map((f) => [f.data, f]));
@@ -405,7 +425,8 @@ async function bhFicha(id, recarregar) {
   for (let d = ini; d <= fim; d = addDias(d, 1)) {
     const f = mapa[d];
     let cls = `bh-d mini ${semanaSeg(d) >= 5 ? 'we' : ''} ${d < stBH.de || d > stBH.ate ? 'out' : ''}`; let txt = '';
-    if (f) { cls += ['realizada', 'parcial'].includes(f.status) ? ' fo ok' : ' fo'; txt = `${fmtN(f.horas_previstas)} h${['programada', 'reprogramada'].includes(f.status) ? '' : `<br>${esc(BH_STATUS[f.status].toLowerCase())}`}`; }
+    if (f) { cls += ['realizada', 'parcial'].includes(f.status) ? ' fo ok' : ' fo'; txt = `${fmtN(f.horas_previstas)}${['programada', 'reprogramada'].includes(f.status) ? '' : `<br>${esc(BH_STATUS[f.status].toLowerCase())}`}`; }
+    else if (au[d]) { cls += ' au'; txt = `<span class="bh-aus">${esc(bhAusTxt(au[d]))}</span>`; }
     else if (fer[d]) { cls += ' fe'; txt = '<span class="bh-fer">Feriado</span>'; }
     const rot = Number(d.slice(8, 10)) + (d.slice(8, 10) === '01' && d > ini ? `/${BH_MES[Number(d.slice(5, 7)) - 1]}` : '');
     cel.push(`<div class="${cls}"><div class="bh-top"><span>${rot}</span></div><div style="font-weight:600;font-size:11.5px">${txt}</div></div>`);
@@ -414,7 +435,7 @@ async function bhFicha(id, recarregar) {
   const situacao = (f) => (BH_APROVADAS.includes(f.status) && f.data < hoje ? '<span class="selo s-em_andamento">A confirmar</span>' : `<span class="selo ${BH_INATIVA.includes(f.status) ? 's-na' : f.status === 'pendente' ? 's-em_andamento' : ['realizada', 'parcial'].includes(f.status) ? 's-concluido' : 's-pendente'}">${BH_STATUS[f.status]}</span>`);
   const m = abrirModal({
     titulo: esc(nomeBonito(p.nome)), largo: true,
-    corpo: `<div class="small muted" style="margin-top:-6px">Matrícula ${esc(p.matricula)} · ${esc(p.unidade === p.regional ? p.unidade : `${p.unidade} · ${p.regional}`)} · executivo ${esc(p.executivo || '—')} · jornada ${fmtN(p.jornada_horas)} h${p.jornada_confirmada ? '' : ' (a confirmar)'}</div>
+    corpo: `<div class="small muted" style="margin-top:-6px">Matrícula ${esc(p.matricula)} · ${esc(p.unidade === p.regional ? p.unidade : `${p.unidade} · ${p.regional}`)} · executivo ${esc(p.executivo || '—')} · jornada ${fmtN(p.jornada_horas)}${p.jornada_confirmada ? '' : ' (a confirmar)'}${bhEhAdmin() ? ` · <a href="#" id="fx-jor">${ic('editar', 'style="width:13px;height:13px;vertical-align:-2px"')} alterar jornada</a>` : ''}</div>
       <div class="kpis mt" style="grid-template-columns:repeat(4,minmax(0,1fr))">
         <div class="kpi" style="--kpi-cor:#2F6F9F"><div class="kpi-rot">Saldo atual</div><div class="kpi-val ${clsSaldo(p.saldo_atual)}">${fmtH(p.saldo_atual, 1)}</div></div>
         <div class="kpi" style="--kpi-cor:#1A4468"><div class="kpi-rot">Folgas no período</div><div class="kpi-val">${fmtH(p.prog, 1)}</div></div>
@@ -431,11 +452,30 @@ async function bhFicha(id, recarregar) {
   const depois = async () => { await recarregar?.(); bhFicha(id, recarregar); };
   const achar = (fid) => fol.find((f) => f.id === Number(fid));
   m.querySelector('#fx-nova')?.addEventListener('click', () => bhModalFolga(p, D, depois));
+  m.querySelector('#fx-jor')?.addEventListener('click', (e) => { e.preventDefault(); bhModalJornada(p, D, depois); });
   m.querySelectorAll('[data-conf]').forEach((b) => b.onclick = () => bhModalRealizacao(achar(b.dataset.conf), depois));
   m.querySelectorAll('[data-repr]').forEach((b) => b.onclick = () => bhModalReprogramar(achar(b.dataset.repr), depois));
   m.querySelectorAll('[data-canc]').forEach((b) => b.onclick = () => bhModalCancelar(achar(b.dataset.canc), depois));
   m.querySelectorAll('[data-aprov]').forEach((b) => b.onclick = () => bhDecidir(achar(b.dataset.aprov), true, depois));
   m.querySelectorAll('[data-recus]').forEach((b) => b.onclick = () => bhDecidir(achar(b.dataset.recus), false, depois));
+}
+
+/* ---------- jornada da pessoa (só o administrador) ---------- */
+function bhModalJornada(p, D, depois) {
+  const atual = D.jornadas.find((j) => Math.abs(j.horas_dia - p.jornada_horas) < 0.01);
+  const m = abrirModal({
+    titulo: `Jornada · ${esc(nomeBonito(p.nome))}`,
+    corpo: `<div class="small muted" style="margin-bottom:12px">A jornada define quantas horas desconta uma folga de dia inteiro e de meio período. Folgas já marcadas continuam com as horas que foram marcadas.</div>
+      <div class="campo"><label>Jornada diária</label><select class="input" id="jo-sel">${D.jornadas.map((j) => `<option value="${j.id}" ${atual?.id === j.id ? 'selected' : ''}>${esc(fmtN(j.horas_dia))} por dia · meio período ${esc(fmtN(j.horas_meio_periodo))}</option>`).join('')}</select></div>
+      <label class="chk" style="margin-top:12px;display:flex;gap:8px;align-items:center"><input type="checkbox" id="jo-ok" ${p.jornada_confirmada ? 'checked' : ''}> Jornada confirmada</label>`,
+    rodape: `<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="jo-salvar">${ic('check')} Salvar</button>`,
+  });
+  m.querySelector('#jo-salvar').onclick = async (ev) => {
+    ev.target.disabled = true;
+    const { data, error } = await sb.from('colaborador').update({ jornada_id: Number(m.querySelector('#jo-sel').value), jornada_confirmada: m.querySelector('#jo-ok').checked }).eq('id', p.id).select('id');
+    if (error || !data?.length) { ev.target.disabled = false; return toast(error ? erroMsg(error) : 'Só o administrador do Banco de Horas altera a jornada.', 'erro'); }
+    fecharModal(); bhInvalidar(); toast('Jornada salva.', 'ok'); await depois?.();
+  };
 }
 
 /* ---------- gravações de folga ---------- */
@@ -459,7 +499,7 @@ function bhModalFolga(p, D, depois) {
     corpo: `<div class="small muted" style="margin-bottom:12px">Saldo atual ${fmtH(p.saldo_atual, 1)} · após as folgas do período ${fmtH(p.apos, 1)}</div>
       <div class="linha-campos"><div class="campo"><label>Data</label><input type="date" class="input" id="nf-data" value="${hoje}"></div>
         <div class="campo"><label>Modalidade</label><select class="input" id="nf-mod">${Object.entries(BH_MOD).map(([k, r]) => `<option value="${k}">${r}</option>`).join('')}</select></div></div>
-      <div class="linha-campos"><div class="campo"><label>Horas</label><input type="number" step="0.25" min="0.25" class="input" id="nf-horas" value="${bhHorasPadrao(D, p, 'dia')}"></div><div></div></div>
+      <div class="linha-campos"><div class="campo"><label>Horas <span class="muted" style="font-weight:400">(7,5 = 7h30)</span></label><input type="number" step="0.25" min="0.25" class="input" id="nf-horas" value="${bhHorasPadrao(D, p, 'dia')}"></div><div></div></div>
       <div class="campo"><label>Observação (opcional)</label><input class="input" id="nf-just"></div>
       <div id="nf-aviso" class="mt-s"></div>`,
     rodape: `<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="nf-ok">${ic('check')} Programar</button>`,
@@ -470,12 +510,13 @@ function bhModalFolga(p, D, depois) {
     if (d && semanaSeg(d) >= 5) msgs.push('A data cai num fim de semana.');
     const fer = bhFeriadosPessoa(D, p); if (fer[d]) msgs.push(`A data é feriado (${fer[d]}).`);
     if (D.folgas.some((f) => f.colaborador_id === p.id && f.data === d && !BH_INATIVA.includes(f.status))) msgs.push('Já existe uma folga desta pessoa neste dia.');
+    const auD = bhAusPessoa(D, p.id)[d]; if (auD) msgs.push(`Neste dia a pessoa tem ausência: ${bhAusTxt(auD)}. A folga não será aceita.`);
     const lim = D.limites[p.regional];
     if (lim && d) {
-      const n = new Set(D.folgas.filter((f) => f.data === d && !BH_INATIVA.includes(f.status) && D.pessoas.find((x) => x.id === f.colaborador_id)?.regional === p.regional).map((f) => f.colaborador_id)).size;
+      const n = new Set([...D.folgas.filter((f) => f.data === d && !BH_INATIVA.includes(f.status)), ...(D.ausDias || []).filter((a) => a.data === d)].filter((f) => D.pessoas.find((x) => x.id === f.colaborador_id)?.regional === p.regional).map((f) => f.colaborador_id)).size;
       if (n + 1 >= lim) msgs.push(`Concentração: ${p.regional} ficaria com ${n + 1} pessoas de folga neste dia (limite ${lim}).`);
     }
-    if (p.apos - h < -0.005) msgs.push(`Com esta folga, o saldo fica em ${fmtN(p.apos - h)} h.`);
+    if (p.apos - h < -0.005) msgs.push(`Com esta folga, o saldo fica em ${fmtN(p.apos - h)}.`);
     aviso.innerHTML = msgs.length ? `<div class="alerta warn" style="margin:0">${ic('alerta')}<div>${msgs.map(esc).join('<br>')}</div></div>` : '';
   };
   mod.onchange = () => { const v = bhHorasPadrao(D, p, mod.value); horas.value = v; horas.readOnly = mod.value !== 'horas'; avisar(); };
@@ -493,7 +534,7 @@ function bhModalFolga(p, D, depois) {
 function bhModalReprogramar(f, depois) {
   const m = abrirModal({
     titulo: 'Reprogramar folga',
-    corpo: `<div class="small muted" style="margin-bottom:12px">Hoje marcada para ${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)} h</div>
+    corpo: `<div class="small muted" style="margin-bottom:12px">Hoje marcada para ${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)}</div>
       <div class="campo"><label>Nova data</label><input type="date" class="input" id="rp-data" value="${f.data}"></div>
       <div class="campo"><label>Motivo</label><input class="input" id="rp-just" placeholder="Ex.: pedido do colaborador, necessidade da equipe"></div>`,
     rodape: `<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="rp-ok">Reprogramar</button>`,
@@ -510,7 +551,7 @@ function bhModalReprogramar(f, depois) {
 function bhModalCancelar(f, depois, motivoPadrao = '') {
   const m = abrirModal({
     titulo: motivoPadrao ? 'A folga não aconteceu' : 'Cancelar folga',
-    corpo: `<div class="small muted" style="margin-bottom:12px">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)} h. A folga não é apagada: fica no histórico como cancelada.</div>
+    corpo: `<div class="small muted" style="margin-bottom:12px">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)}. A folga não é apagada: fica no histórico como cancelada.</div>
       <div class="campo"><label>Motivo</label><input class="input" id="cc-just" value="${esc(motivoPadrao)}"></div>`,
     rodape: `<button class="btn" data-fechar>Voltar</button><button class="btn btn-perigo" id="cc-ok">Cancelar a folga</button>`,
   });
@@ -525,7 +566,7 @@ function bhModalCancelar(f, depois, motivoPadrao = '') {
 function bhModalRealizacao(f, depois, parcial = false) {
   const m = abrirModal({
     titulo: 'Confirmar realização da folga',
-    corpo: `<div class="small muted" style="margin-bottom:12px">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)} h previstas. A compensação entra no saldo na hora; a próxima planilha do ponto já vem com o débito.</div>
+    corpo: `<div class="small muted" style="margin-bottom:12px">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)} previstas. A compensação entra no saldo na hora; a próxima planilha do ponto já vem com o débito.</div>
       <div class="linha-campos"><div class="campo"><label>Como foi</label><select class="input" id="rz-st"><option value="realizada" ${parcial ? '' : 'selected'}>Realizada</option><option value="parcial" ${parcial ? 'selected' : ''}>Parcialmente realizada</option></select></div>
         <div class="campo"><label>Horas efetivamente compensadas</label><input type="number" step="0.25" min="0.25" class="input" id="rz-h" value="${f.horas_previstas}"></div></div>
       <div class="campo"><label>Observação (opcional)</label><input class="input" id="rz-just"></div>`,
@@ -768,7 +809,7 @@ async function bhDecidir(f, aprovar, depois) {
   if (!aprovar) {
     const m = abrirModal({
       titulo: 'Recusar pedido de folga',
-      corpo: `<div class="small muted" style="margin-bottom:12px">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)} h</div>
+      corpo: `<div class="small muted" style="margin-bottom:12px">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)}</div>
         <div class="campo"><label>Motivo (o colaborador vai ver)</label><textarea class="input" id="dc-mot" placeholder="Ex.: equipe reduzida nessa semana"></textarea></div>`,
       rodape: '<button class="btn" data-fechar>Voltar</button><button class="btn btn-perigo" id="dc-ok">Recusar</button>',
     });
@@ -813,6 +854,7 @@ Paginas['bh-minhas'] = async (alvo) => {
   const aguardando = fol.filter((f) => f.status === 'pendente');
   const ref = p.data_referencia;
   const porData = new Map(fol.filter((f) => !BH_INATIVA.includes(f.status)).map((f) => [f.data, f]));
+  const au = bhAusPessoa(D, id);
   // calendário das próximas 6 semanas
   const ini = addDias(hoje, -semanaSeg(hoje));
   const cel = [];
@@ -820,22 +862,24 @@ Paginas['bh-minhas'] = async (alvo) => {
     const o = occ.get(d); const f = porData.get(d); const passado = d < hoje; const util = ehUtil(d) && !fer[d];
     const nivel = !o || !o.limite ? '' : o.pessoas >= o.limite ? 'cheio' : o.pessoas / o.limite >= 0.66 ? 'quase' : '';
     let marca = '';
-    if (f) marca = `<span class="mh-f ${f.status === 'pendente' ? 'pd' : ''}">${f.status === 'pendente' ? 'pedido' : 'folga'} ${fmtN(f.horas_previstas)} h</span>`;
+    if (f) marca = `<span class="mh-f ${f.status === 'pendente' ? 'pd' : ''}">${f.status === 'pendente' ? 'pedido' : 'folga'} ${fmtN(f.horas_previstas)}</span>`;
+    else if (au[d]) marca = `<span class="bh-aus">${esc(bhAusTxt(au[d]))}</span>`;
     else if (fer[d]) marca = `<span class="bh-fer" title="${esc(fer[d])}">Feriado</span>`;
-    cel.push(`<button type="button" class="mh-d ${passado ? 'out' : ''} ${util ? '' : 'we'} ${nivel} ${f ? 'tem' : ''}" ${passado || !util || f ? 'disabled' : `data-pedir="${d}"`}>
-      <span class="mh-dia">${Number(d.slice(8, 10))}${d.slice(8, 10) === '01' || d === ini ? `/${BH_MES[Number(d.slice(5, 7)) - 1]}` : ''}</span>${o && util && !passado && !f ? `<span class="mh-o" title="Pessoas da sua equipe de folga neste dia">${o.pessoas}${o.limite ? ` de ${o.limite}` : ''}</span>` : ''}${marca}</button>`);
+    const bloq = f || au[d];
+    cel.push(`<button type="button" class="mh-d ${passado ? 'out' : ''} ${util ? '' : 'we'} ${au[d] && !f ? 'au' : nivel} ${f ? 'tem' : ''}" ${passado || !util || bloq ? 'disabled' : `data-pedir="${d}"`}>
+      <span class="mh-dia">${Number(d.slice(8, 10))}${d.slice(8, 10) === '01' || d === ini ? `/${BH_MES[Number(d.slice(5, 7)) - 1]}` : ''}</span>${o && util && !passado && !bloq ? `<span class="mh-o" title="Pessoas da sua equipe de folga neste dia">${o.pessoas}${o.limite ? ` de ${o.limite}` : ''}</span>` : ''}${marca}</button>`);
   }
   alvo.innerHTML = `
     <div class="pagina-cab"><div><h1>Minhas horas</h1><p>${esc(nomeBonito(p.nome))} · ${esc(p.unidade === p.regional ? p.unidade : `${p.unidade} · ${p.regional}`)} · saldo do ponto de ${ref ? fmtData(ref) : '—'} mais o que foi lançado depois</p></div>
       <button class="btn btn-primario" id="mh-pedir">${ic('mais')} Pedir folga</button></div>
     <div class="kpis k4">
       <div class="kpi" style="--kpi-cor:#2F6F9F"><div class="kpi-rot">Saldo atual</div><div class="kpi-val ${clsSaldo(p.saldo_atual)}">${fmtH(p.saldo_atual, 1)}</div><div class="kpi-det">${p.saldo_atual < 0 ? 'horas devendo' : 'horas a folgar'}</div></div>
-      <div class="kpi" style="--kpi-cor:#1A4468"><div class="kpi-rot">Folgas aprovadas</div><div class="kpi-val">${futuras.length}</div><div class="kpi-det">${fmtN(futuras.reduce((s, f) => s + f.horas_previstas, 0))} h daqui pra frente</div></div>
+      <div class="kpi" style="--kpi-cor:#1A4468"><div class="kpi-rot">Folgas aprovadas</div><div class="kpi-val">${futuras.length}</div><div class="kpi-det">${fmtN(futuras.reduce((s, f) => s + f.horas_previstas, 0))} daqui pra frente</div></div>
       <div class="kpi" style="--kpi-cor:#D99A1E"><div class="kpi-rot">Pedidos aguardando</div><div class="kpi-val">${aguardando.length}</div><div class="kpi-det">esperando o gestor</div></div>
       <div class="kpi" style="--kpi-cor:#5E7489"><div class="kpi-rot">Saldo depois das folgas</div><div class="kpi-val ${clsSaldo(p.saldo_projetado)}">${fmtH(p.saldo_projetado, 1)}</div><div class="kpi-det">contando os pedidos</div></div></div>
     <div class="card mt"><div class="card-tit">Próximas 6 semanas</div>
-      <div class="card-sub">Toque num dia útil livre para pedir folga. Em cada dia: quantas pessoas da sua equipe já estão de folga (contando os pedidos) e o limite.</div>
-      <div class="bh-lg"><span><i style="background:#E3ECF5;border:1px solid #B9CDE2"></i>Sua folga</span><span><i style="background:repeating-linear-gradient(45deg,#7FB8E8 0 3px,#fff 3px 6px);border:1px solid #7FB8E8"></i>Seu pedido aguardando</span><span><i style="background:#FCF3DF;border:1px solid #F0DDB0"></i>Quase no limite</span><span><i style="background:#FBE7E5;border:1px solid #C8352E"></i>Limite atingido</span></div>
+      <div class="card-sub">Toque num dia útil livre para pedir folga. Em cada dia: quantas pessoas da sua equipe já estão fora (folgas, pedidos e ausências) e o limite. Atestado, treinamento e férias se pedem em <a href="#/ausencias">Ausências</a>.</div>
+      <div class="bh-lg"><span><i style="background:#E3ECF5;border:1px solid #B9CDE2"></i>Sua folga</span><span><i style="background:repeating-linear-gradient(45deg,#7FB8E8 0 3px,#fff 3px 6px);border:1px solid #7FB8E8"></i>Seu pedido aguardando</span><span><i style="background:#FCF3DF;border:1px solid #F0DDB0"></i>Quase no limite</span><span><i style="background:#FBE7E5;border:1px solid #C8352E"></i>Limite atingido</span><span><i style="background:#EFE8FA;border:1px solid #CDBCEB"></i>Ausência (atestado, treinamento...)</span></div>
       <div class="bh-cal">${BH_SEM.map((x) => `<div class="bh-h">${x}</div>`).join('')}${cel.join('')}</div></div>
     <div class="card mt"><div class="card-tit">Minhas folgas e pedidos</div>
       ${fol.length ? `<div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Data</th><th>Tipo</th><th class="r">Horas</th><th>Situação</th><th>Detalhe</th><th></th></tr></thead><tbody>
@@ -851,7 +895,7 @@ Paginas['bh-minhas'] = async (alvo) => {
     const f = fol.find((x) => x.id === Number(b.dataset.cancelar));
     const m = abrirModal({
       titulo: f.status === 'pendente' ? 'Desistir do pedido' : 'Cancelar folga',
-      corpo: `<div class="small muted" style="margin-bottom:12px">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)} h. ${f.status === 'pendente' ? '' : 'Seu gestor fica sabendo pelo painel.'}</div>
+      corpo: `<div class="small muted" style="margin-bottom:12px">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)}. ${f.status === 'pendente' ? '' : 'Seu gestor fica sabendo pelo painel.'}</div>
         <div class="campo"><label>Motivo (opcional)</label><input class="input" id="cf-mot"></div>`,
       rodape: `<button class="btn" data-fechar>Voltar</button><button class="btn btn-perigo" id="cf-ok">${f.status === 'pendente' ? 'Desistir do pedido' : 'Cancelar folga'}</button>`,
     });
@@ -874,7 +918,7 @@ function bhModalPedido(p, D, occ, dataIni, depois) {
     corpo: `<div class="small muted" style="margin-bottom:12px">Saldo atual ${fmtH(p.saldo_atual, 1)} · depois das folgas já marcadas ${fmtH(p.saldo_projetado, 1)}. O pedido vai para o seu executivo ou gerente aprovar.</div>
       <div class="linha-campos"><div class="campo"><label>Data</label><input type="date" class="input" id="pf-data" value="${d0}" min="${hoje}"></div>
         <div class="campo"><label>Tipo</label><select class="input" id="pf-mod">${Object.entries(BH_MOD).map(([k, r]) => `<option value="${k}">${r}</option>`).join('')}</select></div></div>
-      <div class="linha-campos"><div class="campo"><label>Horas</label><input type="number" step="0.25" min="0.25" class="input" id="pf-horas" value="${bhHorasPadrao(D, p, 'dia')}" readonly></div><div></div></div>
+      <div class="linha-campos"><div class="campo"><label>Horas <span class="muted" style="font-weight:400">(7,5 = 7h30)</span></label><input type="number" step="0.25" min="0.25" class="input" id="pf-horas" value="${bhHorasPadrao(D, p, 'dia')}" readonly></div><div></div></div>
       <div class="campo"><label>Observação para o gestor (opcional)</label><input class="input" id="pf-obs" maxlength="300"></div>
       <div id="pf-info" class="mt-s"></div>`,
     rodape: `<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="pf-ok">${ic('check')} Enviar pedido</button>`,
@@ -891,10 +935,11 @@ function bhModalPedido(p, D, occ, dataIni, depois) {
     const avisos = []; let bloqueio = '';
     if (d < hoje) bloqueio = 'Escolha uma data de hoje em diante.';
     else if (o?.eu) bloqueio = 'Você já tem folga ou pedido neste dia.';
+    else if (bhAusPessoa(D, p.id)[d]) bloqueio = `Você tem ausência neste dia: ${bhAusTxt(bhAusPessoa(D, p.id)[d])}.`;
     else if (o?.limite && o.pessoas >= o.limite) bloqueio = `Este dia já atingiu o limite de ${o.limite} pessoas de folga na sua equipe. Escolha outra data.`;
     if (semanaSeg(d) >= 5) avisos.push('A data cai num fim de semana.');
     const fer = bhFeriadosPessoa(D, p); if (fer[d]) avisos.push(`A data é feriado (${fer[d]}).`);
-    if (p.saldo_projetado - h < -0.005) avisos.push(`Com esta folga, seu saldo fica em ${fmtN(p.saldo_projetado - h)} h (devendo horas).`);
+    if (p.saldo_projetado - h < -0.005) avisos.push(`Com esta folga, seu saldo fica em ${fmtN(p.saldo_projetado - h)} (devendo horas).`);
     info.innerHTML = `${o && !bloqueio ? `<div class="small muted" style="margin-bottom:8px">${o.pessoas} pessoa(s) da sua equipe de folga neste dia${o.limite ? ` · limite ${o.limite}` : ''}.</div>` : ''}
       ${bloqueio ? `<div class="erro-box" style="margin:0">${esc(bloqueio)}</div>` : ''}
       ${avisos.length ? `<div class="alerta warn" style="margin:${bloqueio ? '8px' : '0'} 0 0">${ic('alerta')}<div>${avisos.map(esc).join('<br>')}</div></div>` : ''}`;
@@ -927,17 +972,19 @@ Paginas['bh-aprovacoes'] = async (alvo) => {
     .sort((a, b) => (b.cancelado_em || b.decidido_em).localeCompare(a.cancelado_em || a.decidido_em));
   const ocupacao = (f) => {
     const p = pessoa(f.colaborador_id);
-    const n = new Set(D.folgas.filter((x) => x.data === f.data && !BH_INATIVA.includes(x.status) && pessoa(x.colaborador_id).regional === p.regional).map((x) => x.colaborador_id)).size;
+    const n = new Set([...D.folgas.filter((x) => x.data === f.data && !BH_INATIVA.includes(x.status)), ...(D.ausDias || []).filter((a) => a.data === f.data)].filter((x) => pessoa(x.colaborador_id).regional === p.regional).map((x) => x.colaborador_id)).size;
     return { n, lim: D.limites[p.regional] };
   };
   alvo.innerHTML = `
     <div class="pagina-cab"><div><h1>Aprovações</h1><p>Pedidos de folga dos colaboradores. Uma aprovação basta: do executivo do escopo ou do gerente.</p></div></div>
+    <div id="ap-aus"></div>
     <div class="abas"><button data-aba="pendentes" class="${stApr.aba === 'pendentes' ? 'ativo' : ''}">${ic('relogio')} Aguardando${pend.length ? ` <b class="nav-badge">${pend.length}</b>` : ''}</button>
       <button data-aba="historico" class="${stApr.aba === 'historico' ? 'ativo' : ''}">${ic('historico')} Últimos 30 dias</button></div>
     <div id="ap-corpo"></div>`;
   alvo.querySelectorAll('.abas button').forEach((b) => b.onclick = () => { stApr.aba = b.dataset.aba; Paginas['bh-aprovacoes'](alvo); });
   const corpo = alvo.querySelector('#ap-corpo');
   const recarregar = () => Paginas['bh-aprovacoes'](alvo);
+  contarAusenciasPendentes().then((n) => { const el = alvo.querySelector('#ap-aus'); if (el && n) el.innerHTML = `<a class="alerta info" href="#/ausencias" style="margin:0 0 14px;text-decoration:none">${ic('ausencia')}<div><b>${n} ausência(s)</b> (atestado, treinamento...) esperando a sua aprovação. Abrir Ausências →</div></a>`; });
   if (stApr.aba === 'pendentes') {
     corpo.innerHTML = pend.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Data da folga</th><th>Colaborador</th><th>Tipo</th><th class="r">Horas</th><th class="r">Saldo hoje</th><th class="r">Saldo depois</th><th>Equipe no dia</th><th>Pedido</th><th></th></tr></thead><tbody>
       ${pend.map((f) => { const p = pessoa(f.colaborador_id); const o = ocupacao(f); const atrasado = f.data < hoje; return `<tr>
@@ -952,11 +999,11 @@ Paginas['bh-aprovacoes'] = async (alvo) => {
       <div class="small muted mt-s">“Saldo depois” já desconta todas as folgas marcadas e os pedidos da pessoa. Pode ficar negativo.</div>`
       : `<div class="card">${vazio('Nenhum pedido de folga aguardando.', 'check')}</div>`;
   } else {
-    const situ = (f) => f.cancelado_por ? '<span class="selo s-na">Cancelada pelo colaborador</span>' : f.status === 'recusada' ? '<span class="selo s-nao_concluido">Recusada</span>' : '<span class="selo s-concluido">Aprovada</span>';
+    const situ = (f) => /^Devolvida/.test(f.justificativa || '') ? '<span class="selo s-na">Devolvida por ausência</span>' : f.cancelado_por ? '<span class="selo s-na">Cancelada pelo colaborador</span>' : f.status === 'recusada' ? '<span class="selo s-nao_concluido">Recusada</span>' : '<span class="selo s-concluido">Aprovada</span>';
     corpo.innerHTML = hist.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Quando</th><th>Colaborador</th><th>Folga</th><th>Situação</th><th>Detalhe</th></tr></thead><tbody>
       ${hist.map((f) => { const p = pessoa(f.colaborador_id); return `<tr><td class="small nowrap">${fmtDataHora(f.cancelado_em || f.decidido_em)}</td>
         <td class="clicavel" data-ficha="${p.id}"><b>${esc(nomeBonito(p.nome || ''))}</b><div class="small muted">${esc(p.unidade || '')}</div></td>
-        <td class="nowrap">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)} h</td><td>${situ(f)}</td>
+        <td class="nowrap">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)}</td><td>${situ(f)}</td>
         <td class="small">${esc(f.status === 'recusada' ? f.decisao_motivo || '' : f.cancelado_por ? f.justificativa || '' : '')}</td></tr>`; }).join('')}
       </tbody></table></div>` : `<div class="card">${vazio('Nada nos últimos 30 dias.', 'historico')}</div>`;
   }
