@@ -545,3 +545,23 @@ pre.json { background: var(--surface-2); border-radius: 8px; padding: 10px; font
 .nav a.nav-central { color: var(--ink-3); font-size: 13px; border-bottom: 1px solid var(--border-2); border-radius: 0; margin-bottom: 4px; padding-bottom: 10px; }
 .nav a.nav-central:hover { color: var(--navy); background: none; }
 a.btn { text-decoration: none; }
+
+/* ---------- Ausências (Rotina + Banco de Horas) ---------- */
+.selo.aus-pend { background: var(--warn-soft); color: #8A5E0A; }
+.selo.aus-ok { background: var(--ok-soft); color: #1F7148; }
+.selo.aus-rec { background: var(--bad-soft); color: #A9332C; }
+.selo.aus-can { background: #EEF1F4; color: #5E7489; }
+.bh-aus { display: block; font-size: 10.5px; font-weight: 700; color: #6A45A8; margin-top: 1px; }
+.bh-sq i.au { background: #fff !important; border: 2px solid #6A45A8; width: 10px; height: 10px; box-sizing: border-box; }
+.bh-esc td.c i.au { background: #6A45A8; }
+.bh-esc td.c i.aup { background: repeating-linear-gradient(45deg, #B9A3DE 0 3px, #fff 3px 6px); border: 1px solid #B9A3DE; box-sizing: border-box; }
+.bh-d.au, .mh-d.au { background: #EFE8FA; border-color: #CDBCEB; color: #4E3283; }
+@media (max-width: 700px) {
+  .tab-aus thead { display: none; }
+  .tab-aus, .tab-aus tbody { display: block; }
+  .tab-aus tr { display: block; padding: 12px 14px; border-bottom: 1px solid var(--border-2); }
+  .tab-aus tr:last-child { border-bottom: 0; }
+  .tab-aus td { display: block; border: 0 !important; padding: 2px 0 !important; text-align: left !important; white-space: normal !important; }
+  .tab-aus td:last-child { margin-top: 8px; }
+  .tab-aus td:last-child:empty { display: none; }
+}

@@ -15,6 +15,11 @@ function secaoHTML({ cor, icone, titulo, sub, cartoes, id = '' }) {
     <div class="lb-cab"><div class="lb-ic-g">${ic(icone)}</div><div><h2>${esc(titulo)}</h2><div class="lb-sub">${esc(sub)}</div></div></div>
     <div class="lb-grid">${cartoes.join('')}</div></section>`;
 }
+// horas em horas e minutos (7,5 → 7h30)
+function horasMin(v) {
+  const n = Number(v || 0); const t = Math.round(Math.abs(n) * 60); const m = t % 60;
+  return `${n < 0 && t > 0 ? '-' : ''}${Math.floor(t / 60)}h${m ? String(m).padStart(2, '0') : ''}`;
+}
 const COR_BH = { c: '#2F6F9F', s: '#E6EFF6', k: '#24577D' };
 const COR_ROT = { c: '#C8962E', s: '#FBF3E2', k: '#8A6416' };
 const COR_ADM = { c: '#2B3F55', s: '#E7EDF3', k: '#2B3F55' };
@@ -33,7 +38,7 @@ Paginas.inicio = async (alvo) => {
 
   // Acompanhamento de Rotina
   let rotHoje = null; let rotMes = null; let pedidos = 0; let bhInfo = null; let correcoes = 0; let pedidosFolga = 0;
-  let minhas = null; let novidades = null; let cancelamentos = 0; let ctrlMes = null;
+  let minhas = null; let novidades = null; let cancelamentos = 0; let ctrlMes = null; let ausPend = 0;
   if (temRotina()) {
     const cs = [];
     const eu = App.eu;
@@ -41,27 +46,32 @@ Paginas.inicio = async (alvo) => {
     cs.push({ href: '#/dashboard', icone: 'dash', titulo: 'Dashboard', desc: veOutros() ? 'Aderência por pessoa, dia e atividade' : 'Sua aderência por dia e atividade', id: 'rot-mes' });
     cs.push({ href: '#/relatorios', icone: 'relatorio', titulo: 'Relatórios', desc: 'Geral, mês a mês, metas e o detalhado linha por linha' });
     cs.push({ href: '#/evidencias', icone: 'evid', titulo: 'Evidências', desc: 'Fotos e arquivos anexados (guardados por 45 dias)' });
-    if (veOutros()) {
-      cs.push({ href: '#/auditoria', icone: 'auditoria', titulo: 'Auditoria', desc: 'Confere as evidências, rejeita o que não estiver ok e decide as correções', id: 'rot-aud' });
-      cs.push({ href: '#/ausencias', icone: 'ausencia', titulo: 'Ausências', desc: ehGestor() ? 'Folga, férias e atestado da equipe' : 'Folga, férias e atestado dos controllers da base' });
-    }
+    if (veOutros()) cs.push({ href: '#/auditoria', icone: 'auditoria', titulo: 'Auditoria', desc: 'Confere as evidências, rejeita o que não estiver ok e decide as correções', id: 'rot-aud' });
+    cs.push({ href: '#/ausencias', icone: 'ausencia', titulo: 'Ausências', desc: veOutros() ? 'Atestado, treinamento e férias: peça os seus e aprove os da equipe' : 'Peça atestado, treinamento ou férias', id: 'aus' });
     if (ehAdmin()) cs.push({ href: '#/admin', icone: 'admin', titulo: 'Configurar a Rotina', desc: 'Atividades e metas de líderes e controllers' });
     secoes.push({ chave: 'rot', cor: COR_ROT, icone: 'rotina', titulo: NOME_ROTINA, sub: 'Disciplina operacional e aderência à rotina', cs });
   }
   // Banco de Horas
   if (temBH()) {
-    const cs = [];
+    // em cima, o que é meu (quem também é colaborador do BH); embaixo, a gestão
     if (bhTemCadastro()) {
-      cs.push({ href: '#/bh-minhas', icone: 'relogio', titulo: 'Minhas horas', desc: 'Seu saldo, suas folgas e os pedidos', id: 'bh-minhas' });
-      cs.push({ href: '#/bh-minhas?pedir', icone: 'mais', titulo: 'Pedir folga', desc: 'Escolha o dia e mande para aprovação', id: 'bh-pedir' });
+      const meu = [];
+      meu.push({ href: '#/bh-minhas', icone: 'relogio', titulo: 'Minhas horas', desc: 'Seu saldo, suas folgas e os pedidos', id: 'bh-minhas' });
+      meu.push({ href: '#/bh-minhas?pedir', icone: 'mais', titulo: 'Pedir folga', desc: 'Escolha o dia e mande para aprovação', id: 'bh-pedir' });
+      if (!temRotina()) meu.push({ href: bhColaborador() ? '#/ausencias' : '#/minhas-ausencias', icone: 'ausencia', titulo: 'Minhas ausências', desc: 'Peça atestado, treinamento ou férias' });
+      secoes.push({ chave: 'bh-meu', cor: COR_BH, icone: 'relogio', titulo: 'Meu Banco de Horas', sub: 'Suas horas, suas folgas e seus pedidos', cs: meu });
     }
-    if (!bhColaborador()) {
+  }
+  if (temBH() && !bhColaborador()) {
+    const cs = [];
+    {
       cs.push({ href: '#/bh', icone: 'dash', titulo: 'Painel do Banco de Horas', desc: 'Saldos, folgas por dia, escala e pontos de atenção', id: 'bh-painel' });
       cs.push({ href: '#/bh?confirmar', icone: 'check', titulo: 'Folgas a confirmar', desc: 'Folgas com data passada: realizada, parcial ou não aconteceu', id: 'bh-confirmar' });
     }
     if (bhDecide()) cs.push({ href: '#/bh-aprovacoes', icone: 'check', titulo: 'Aprovações', desc: 'Pedidos de folga dos colaboradores', id: 'bh-aprov' });
+    if (!temRotina()) cs.push({ href: '#/ausencias', icone: 'ausencia', titulo: bhTemCadastro() ? 'Ausências da equipe' : 'Ausências', desc: 'Atestado, treinamento e férias: aprove e lance para a equipe', id: 'aus' });
     if (App.bh.perfil === 'administrador') cs.push({ href: '#/bh-importar', icone: 'baixar', titulo: 'Importar ponto semanal', desc: 'Planilha do ponto (banco 1012): atualiza os saldos', id: 'bh-importar' });
-    secoes.push({ chave: 'bh', cor: COR_BH, icone: 'relogio', titulo: 'Banco de Horas', sub: bhColaborador() ? 'Suas horas e pedidos de folga' : 'Saldos, folgas, aprovações e importação do ponto', cs });
+    secoes.push({ chave: 'bh', cor: COR_ADM, icone: 'dash', titulo: bhTemCadastro() ? 'Gestão do Banco de Horas' : 'Banco de Horas', sub: 'Saldos, folgas, aprovações e importação do ponto', cs });
   }
   // Administração do portal
   if (ehPortalAdmin()) {
@@ -80,6 +90,7 @@ Paginas.inicio = async (alvo) => {
     if (correcoes) pend.push(`<a class="lb-p quente" href="#/auditoria?correcoes"><b>${correcoes}</b><div><div class="t">Correções de apontamento</div><div class="d">Esperando a sua decisão</div></div></a>`);
     if (rotMes && rotMes.aderencia != null && ehGestor()) pend.push(`<a class="lb-p" href="#/dashboard"><b style="color:${COR_FAIXA[faixa(rotMes.aderencia)]}">${pct(rotMes.aderencia)}</b><div><div class="t">Aderência da equipe</div><div class="d">${NOME_ROTINA} · ${MESES[Number(h.slice(5, 7)) - 1].toLowerCase()}</div></div></a>`);
     if (ctrlMes && ctrlMes.aderencia != null) pend.push(`<a class="lb-p" href="#/dashboard"><b style="color:${COR_FAIXA[faixa(ctrlMes.aderencia)]}">${pct(ctrlMes.aderencia)}</b><div><div class="t">${meusControllers().length > 1 ? 'Seus controllers' : 'Seu controller'}</div><div class="d">Aderência em ${MESES[Number(h.slice(5, 7)) - 1].toLowerCase()}</div></div></a>`);
+    if (ausPend) pend.push(`<a class="lb-p quente" href="#/ausencias"><b>${ausPend}</b><div><div class="t">Ausências para aprovar</div><div class="d">Atestado, treinamento, férias</div></div></a>`);
     if (pedidosFolga) pend.push(`<a class="lb-p quente" href="#/bh-aprovacoes"><b>${pedidosFolga}</b><div><div class="t">Pedidos de folga</div><div class="d">Banco de Horas · aguardando aprovação</div></div></a>`);
     if (cancelamentos) pend.push(`<a class="lb-p" href="#/bh-aprovacoes?historico"><b>${cancelamentos}</b><div><div class="t">Folgas canceladas</div><div class="d">Pelos colaboradores · últimos 7 dias</div></div></a>`);
     if (bhInfo?.pendentes && !bhColaborador()) pend.push(`<a class="lb-p quente" href="#/bh?confirmar"><b>${bhInfo.pendentes}</b><div><div class="t">Folgas a confirmar</div><div class="d">Banco de Horas · data já passou</div></div></a>`);
@@ -92,6 +103,7 @@ Paginas.inicio = async (alvo) => {
   desenhar();
 
   const tarefas = [];
+  tarefas.push(contarAusenciasPendentes().then((n) => { ausPend = n; if (n) { stat('rot', 'aus', `${n} para aprovar`, 'quente'); stat('bh', 'aus', `${n} para aprovar`, 'quente'); } }));
   if (temRotina()) {
     if (App.eu.segue_rotina) tarefas.push(previsto(h, h).then((rows) => {
       const meus = rows.filter((r) => r.usuario_id === App.eu.id);
@@ -118,11 +130,11 @@ Paginas.inicio = async (alvo) => {
   if (bhDecide()) {
     tarefas.push(contarPedidosFolga().then((n) => { pedidosFolga = n; stat('bh', 'bh-aprov', n ? `${n} aguardando` : 'Nada pendente', n ? 'quente' : ''); }));
     const semana = new Date(Date.now() - 7 * 864e5).toISOString();
-    tarefas.push(sb.from('folga').select('id', { count: 'exact', head: true }).not('cancelado_por', 'is', null).gte('cancelado_em', semana).then(({ count }) => { cancelamentos = count || 0; }));
+    tarefas.push(sb.from('folga').select('id', { count: 'exact', head: true }).not('cancelado_por', 'is', null).gte('cancelado_em', semana).not('justificativa', 'like', 'Devolvida%').then(({ count }) => { cancelamentos = count || 0; }));
   }
   if (bhTemCadastro()) {
     tarefas.push(sb.from('v_colaborador').select('saldo_atual,saldo_projetado').eq('id', App.bh.colaborador_id).maybeSingle().then(({ data }) => {
-      if (data) stat('bh', 'bh-minhas', `Saldo: ${String(Number(data.saldo_atual).toFixed(1)).replace('.', ',')} h`, Number(data.saldo_atual) < 0 ? 'f-bad' : '');
+      if (data) stat('bh-meu', 'bh-minhas', `Saldo: ${horasMin(data.saldo_atual)}`, Number(data.saldo_atual) < 0 ? 'f-bad' : '');
     }));
     const semana = new Date(Date.now() - 7 * 864e5).toISOString();
     tarefas.push(sb.from('folga').select('status,decidido_em').eq('colaborador_id', App.bh.colaborador_id).eq('origem', 'pedido').gte('decidido_em', semana).then(({ data }) => {
@@ -131,12 +143,17 @@ Paginas.inicio = async (alvo) => {
       novidades.total = novidades.aprovadas + novidades.recusadas;
     }));
     tarefas.push(sb.from('folga').select('id', { count: 'exact', head: true }).eq('colaborador_id', App.bh.colaborador_id).eq('status', 'pendente').then(({ count }) => {
-      if (count) stat('bh', 'bh-pedir', `${count} aguardando aprovação`);
+      if (count) stat('bh-meu', 'bh-pedir', `${count} aguardando aprovação`);
     }));
   }
-  if (temBH() && !bhColaborador()) tarefas.push(sb.from('v_colaborador').select('saldo_elevado,folgas_pendentes').eq('ativo', true).then(({ data }) => {
+  // saldo elevado: quem continua com muitas horas mesmo depois das folgas já programadas
+  if (temBH() && !bhColaborador()) tarefas.push(Promise.all([
+    sb.from('v_colaborador').select('saldo_projetado,folgas_pendentes').eq('ativo', true),
+    sb.from('parametro').select('unidade_id,valor').eq('chave', 'saldo_elevado'),
+  ]).then(([{ data }, par]) => {
     if (!data) return;
-    bhInfo = { pessoas: data.length, elevado: data.filter((x) => x.saldo_elevado).length, pendentes: data.reduce((s, x) => s + (x.folgas_pendentes || 0), 0) };
+    const lim = Number((par.data || []).find((x) => x.unidade_id == null)?.valor ?? 20);
+    bhInfo = { pessoas: data.length, elevado: data.filter((x) => Number(x.saldo_projetado) >= lim).length, pendentes: data.reduce((s, x) => s + (x.folgas_pendentes || 0), 0) };
     stat('bh', 'bh-painel', `${bhInfo.pessoas} pessoas · ${bhInfo.elevado} com saldo elevado`);
     stat('bh', 'bh-confirmar', bhInfo.pendentes ? `${bhInfo.pendentes} aguardando` : 'Nada pendente', bhInfo.pendentes ? 'quente' : '');
   }));

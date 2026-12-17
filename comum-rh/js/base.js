@@ -304,15 +304,19 @@ async function expurgarEvidencias(lista, progresso) {
 }
 // Roda sozinho uma vez por dia, quando o administrador abre o sistema
 async function expurgoAutomatico() {
-  const chave = 'rotina_expurgo_' + hojeSP();
+  const chave = 'rotina_expurgo_' + SISTEMA + '_' + hojeSP();
   try { if (localStorage.getItem(chave)) return; } catch { /* sem armazenamento local: roda mesmo assim */ }
   try {
-    const vencidas = await buscarTudo(() => sb.from('rotina_evidencias').select('id,caminho')
-      .eq('arquivo_removido', false).lt('criado_em', corteGuarda().toISOString()).order('id'));
-    if (vencidas.length) {
-      await expurgarEvidencias(vencidas);
-      toast(`${vencidas.length} arquivo(s) com mais de ${DIAS_GUARDA} dias foram apagados do armazenamento.`);
+    if (temRotina() && ehAdmin()) {
+      const vencidas = await buscarTudo(() => sb.from('rotina_evidencias').select('id,caminho')
+        .eq('arquivo_removido', false).lt('criado_em', corteGuarda().toISOString()).order('id'));
+      if (vencidas.length) {
+        await expurgarEvidencias(vencidas);
+        toast(`${vencidas.length} arquivo(s) com mais de ${DIAS_GUARDA} dias foram apagados do armazenamento.`);
+      }
     }
+    // anexos de ausências (atestados) vencidos
+    if (typeof expurgoAnexosAusencia === 'function') await expurgoAnexosAusencia();
     try { localStorage.setItem(chave, '1'); } catch { /* ignora */ }
   } catch (e) { console.warn('Expurgo automático falhou:', e); }
 }
@@ -352,9 +356,11 @@ async function contarPedidosFolga() {
 }
 async function atualizarBadges() {
   try {
-    const [c, f] = await Promise.all([veOutros() ? contarCorrecoes() : 0, contarPedidosFolga()]);
+    const [c, f, a] = await Promise.all([veOutros() ? contarCorrecoes() : 0, contarPedidosFolga(),
+      typeof contarAusenciasPendentes === 'function' ? contarAusenciasPendentes() : 0]);
     marcarBadge('badge-correcoes', c, `${c} correção(ões) esperando a sua decisão`);
     marcarBadge('badge-aprovacoes', f, `${f} pedido(s) de folga aguardando`);
+    marcarBadge('badge-ausencias', a, `${a} ausência(s) esperando a sua aprovação`);
   } catch (e) { console.warn(e); }
 }
 
@@ -702,18 +708,24 @@ function itensMenu() {
     itens.push({ rota: 'dashboard', rot: 'Dashboard', ic: 'dash' });
     itens.push({ rota: 'relatorios', rot: 'Relatórios', ic: 'relatorio' });
     itens.push({ rota: 'evidencias', rot: 'Evidências', ic: 'evid' });
-    if (veOutros()) {
-      itens.push({ rota: 'auditoria', rot: 'Auditoria', ic: 'auditoria', badge: 'badge-correcoes' });
-      itens.push({ rota: 'ausencias', rot: 'Ausências', ic: 'ausencia' });
-    }
+    if (veOutros()) itens.push({ rota: 'auditoria', rot: 'Auditoria', ic: 'auditoria', badge: 'badge-correcoes' });
+    itens.push({ rota: 'ausencias', rot: 'Ausências', ic: 'ausencia', badge: 'badge-ausencias' });
     if (ehAdmin()) itens.push({ rota: 'admin', rot: 'Configurar a Rotina', ic: 'admin' });
   }
   if (temBH()) {
-    itens.push({ sep: 'Banco de Horas', grupo: 'bh' });
-    if (bhTemCadastro()) itens.push({ rota: 'bh-minhas', rot: 'Minhas horas', ic: 'relogio' });
-    if (!bhColaborador()) itens.push({ rota: 'bh', rot: 'Painel do BH', ic: 'dash' });
-    if (bhDecide()) itens.push({ rota: 'bh-aprovacoes', rot: 'Aprovações', ic: 'check', badge: 'badge-aprovacoes' });
-    if (App.bh.perfil === 'administrador') itens.push({ rota: 'bh-importar', rot: 'Importar ponto', ic: 'baixar' });
+    // em cima, o que é meu (quem também é colaborador do BH); embaixo, a gestão
+    if (bhTemCadastro()) {
+      itens.push({ sep: 'Meu Banco de Horas', grupo: 'bh-meu' });
+      itens.push({ rota: 'bh-minhas', rot: 'Minhas horas', ic: 'relogio' });
+      if (!temRotina()) itens.push({ rota: bhColaborador() ? 'ausencias' : 'minhas-ausencias', rot: 'Minhas ausências', ic: 'ausencia' });
+    }
+    if (!bhColaborador()) {
+      itens.push({ sep: bhTemCadastro() ? 'Gestão do Banco de Horas' : 'Banco de Horas', grupo: 'bh' });
+      itens.push({ rota: 'bh', rot: 'Painel do BH', ic: 'dash' });
+      if (bhDecide()) itens.push({ rota: 'bh-aprovacoes', rot: 'Aprovações de folga', ic: 'check', badge: 'badge-aprovacoes' });
+      if (!temRotina()) itens.push({ rota: 'ausencias', rot: bhTemCadastro() ? 'Ausências da equipe' : 'Ausências', ic: 'ausencia', badge: 'badge-ausencias' });
+      if (App.bh.perfil === 'administrador') itens.push({ rota: 'bh-importar', rot: 'Importar ponto', ic: 'baixar' });
+    }
   }
   if (ehPortalAdmin()) {
     itens.push({ sep: 'Administração', grupo: 'adm' });
@@ -831,7 +843,7 @@ async function iniciarSessao() {
   if (App.eu) await carregarCadastros();
   montarLayout();
   rotear();
-  if (temRotina() && ehAdmin()) expurgoAutomatico();
+  if ((temRotina() && ehAdmin()) || (temBH() && App.bh.perfil === 'administrador')) expurgoAutomatico();
   atualizarBadges();
 }
 
