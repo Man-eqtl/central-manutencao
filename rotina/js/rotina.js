@@ -84,6 +84,21 @@ Paginas.rotina = async (alvo) => {
       desenhar();
     }
     carregarMetas().catch((e) => { console.error(e); metasEl.innerHTML = `<div class="erro-box mt">Erro ao carregar metas: ${esc(erroMsg(e))}</div>`; });
+    mostrarAbono().catch((e) => console.warn(e));
+  }
+
+  // abono do dia: mostra o pedido (se houver) ou o botão para pedir (só a própria pessoa, hoje ou até 7 dias atrás)
+  async function mostrarAbono() {
+    const d = stRot.data; const est = alvo.querySelector('#r-estado');
+    if (!ehMinha() || !App.eu.segue_rotina || !itens.length || d < addDias(hoje, -7) || typeof aboPedir !== 'function') return;
+    const { data } = await sb.from('rotina_abonos').select('id,status').eq('usuario_id', App.eu.id).eq('data', d).in('status', ['pendente', 'aprovado']);
+    if (stRot.data !== d) return;
+    const ab = data?.[0];
+    est.querySelectorAll('.r-abono-x').forEach((x) => x.remove());
+    est.insertAdjacentHTML('beforeend', ab
+      ? ` <a class="chip r-abono-x ${ab.status === 'aprovado' ? '' : 'ouro'}" href="#/${veOutros() ? 'meus-abonos' : 'abonos'}">${ic('abono')}${ab.status === 'aprovado' ? 'Dia abonado' : 'Abono aguardando'}</a>`
+      : ` <button class="btn btn-peq r-abono-x" id="r-abono" title="Para motivo de trabalho. Atestado e afastamentos vão em Ausências.">${ic('abono')} Pedir abono deste dia</button>`);
+    est.querySelector('#r-abono')?.addEventListener('click', () => aboPedir(d, () => Paginas.rotina(alvo)));
   }
 
   async function motivoSemAtividades() {

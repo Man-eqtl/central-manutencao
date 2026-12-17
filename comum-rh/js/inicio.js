@@ -38,18 +38,35 @@ Paginas.inicio = async (alvo) => {
 
   // Acompanhamento de Rotina
   let rotHoje = null; let rotMes = null; let pedidos = 0; let bhInfo = null; let correcoes = 0; let pedidosFolga = 0;
-  let minhas = null; let novidades = null; let cancelamentos = 0; let ctrlMes = null; let ausPend = 0;
+  let minhas = null; let novidades = null; let cancelamentos = 0; let ctrlMes = null; let ausPend = 0; let aboPend = 0;
   if (temRotina()) {
-    const cs = [];
-    const eu = App.eu;
-    if (eu.segue_rotina || veOutros()) cs.push({ href: '#/rotina', icone: 'rotina', titulo: eu.segue_rotina ? 'Minha rotina' : 'Rotina da equipe', desc: 'Registro das atividades do dia, com evidências', id: 'rot-hoje' });
-    cs.push({ href: '#/dashboard', icone: 'dash', titulo: 'Dashboard', desc: veOutros() ? 'Aderência por pessoa, dia e atividade' : 'Sua aderência por dia e atividade', id: 'rot-mes' });
-    cs.push({ href: '#/relatorios', icone: 'relatorio', titulo: 'Relatórios', desc: 'Geral, mês a mês, metas e o detalhado linha por linha' });
-    cs.push({ href: '#/evidencias', icone: 'evid', titulo: 'Evidências', desc: 'Fotos e arquivos anexados (guardados por 45 dias)' });
-    if (veOutros()) cs.push({ href: '#/auditoria', icone: 'auditoria', titulo: 'Auditoria', desc: 'Confere as evidências, rejeita o que não estiver ok e decide as correções', id: 'rot-aud' });
-    cs.push({ href: '#/ausencias', icone: 'ausencia', titulo: 'Ausências', desc: veOutros() ? 'Atestado, treinamento e férias: peça os seus e aprove os da equipe' : 'Peça atestado, treinamento ou férias', id: 'aus' });
-    if (ehAdmin()) cs.push({ href: '#/admin', icone: 'admin', titulo: 'Configurar a Rotina', desc: 'Atividades e metas de líderes e controllers' });
-    secoes.push({ chave: 'rot', cor: COR_ROT, icone: 'rotina', titulo: NOME_ROTINA, sub: 'Disciplina operacional e aderência à rotina', cs });
+    const eu = App.eu; const meu = !!eu.segue_rotina; const equipe = veOutros();
+    if (meu) {
+      const cs = [];
+      cs.push({ href: '#/rotina', icone: 'rotina', titulo: 'Minha rotina', desc: 'Registro das atividades do dia, com evidências', id: 'rot-hoje' });
+      if (!equipe) {
+        cs.push({ href: '#/dashboard', icone: 'dash', titulo: 'Meu desempenho', desc: 'Sua aderência por dia e atividade', id: 'rot-mes' });
+        cs.push({ href: '#/relatorios', icone: 'relatorio', titulo: 'Relatórios', desc: 'Geral, mês a mês, metas e o detalhado linha por linha' });
+        cs.push({ href: '#/evidencias', icone: 'evid', titulo: 'Evidências', desc: 'Fotos e arquivos anexados (guardados por 45 dias)' });
+      }
+      cs.push({ href: equipe ? '#/minhas-ausencias' : '#/ausencias', icone: 'ausencia', titulo: 'Minhas ausências', desc: 'Peça atestado, treinamento ou férias' });
+      cs.push({ href: equipe ? '#/meus-abonos' : '#/abonos', icone: 'abono', titulo: 'Meus abonos', desc: 'Dia que não deu para cumprir a rotina por motivo de trabalho', id: 'abo-meu' });
+      secoes.push({ chave: 'rot', cor: COR_ROT, icone: 'rotina', titulo: 'Minha rotina', sub: 'O que você preenche todo dia', cs });
+    }
+    if (equipe) {
+      const cs = [];
+      if (!meu) cs.push({ href: '#/rotina', icone: 'rotina', titulo: 'Rotina da equipe', desc: 'Registro das atividades do dia, com evidências', id: 'rot-hoje' });
+      cs.push({ href: '#/dashboard', icone: 'dash', titulo: 'Dashboard', desc: 'Aderência por pessoa, dia e atividade', id: 'rot-mes' });
+      cs.push({ href: '#/relatorios', icone: 'relatorio', titulo: 'Relatórios', desc: 'Geral, mês a mês, metas e o detalhado linha por linha' });
+      cs.push({ href: '#/evidencias', icone: 'evid', titulo: 'Evidências', desc: 'Fotos e arquivos anexados (guardados por 45 dias)' });
+      cs.push({ href: '#/auditoria', icone: 'auditoria', titulo: 'Auditoria', desc: 'Confere as evidências, rejeita o que não estiver ok e decide as correções', id: 'rot-aud' });
+      cs.push({ href: '#/ausencias', icone: 'ausencia', titulo: 'Ausências da equipe', desc: 'Aprove e lance atestado, treinamento e férias', id: 'aus' });
+      cs.push({ href: '#/abonos', icone: 'abono', titulo: 'Abonos da equipe', desc: 'Aprove os pedidos de abono de um dia da rotina', id: 'abo' });
+      secoes.push({ chave: 'rot-g', cor: COR_ADM, icone: 'dash', titulo: 'Gestão da rotina', sub: 'Acompanhamento e aprovações da equipe', cs });
+    }
+    if (ehAdmin()) secoes.push({ chave: 'adm', cor: COR_ADM, icone: 'admin', titulo: 'Administração', sub: 'Só administrador', cs: [
+      { href: '#/admin', icone: 'admin', titulo: 'Configurar a Rotina', desc: 'Atividades e metas de líderes e controllers' },
+    ] });
   }
   // Banco de Horas
   if (temBH()) {
@@ -70,14 +87,14 @@ Paginas.inicio = async (alvo) => {
     }
     if (bhDecide()) cs.push({ href: '#/bh-aprovacoes', icone: 'check', titulo: 'Aprovações', desc: 'Pedidos de folga dos colaboradores', id: 'bh-aprov' });
     if (!temRotina()) cs.push({ href: '#/ausencias', icone: 'ausencia', titulo: bhTemCadastro() ? 'Ausências da equipe' : 'Ausências', desc: 'Atestado, treinamento e férias: aprove e lance para a equipe', id: 'aus' });
-    if (App.bh.perfil === 'administrador') cs.push({ href: '#/bh-importar', icone: 'baixar', titulo: 'Importar ponto semanal', desc: 'Planilha do ponto (banco 1012): atualiza os saldos', id: 'bh-importar' });
-    secoes.push({ chave: 'bh', cor: COR_ADM, icone: 'dash', titulo: bhTemCadastro() ? 'Gestão do Banco de Horas' : 'Banco de Horas', sub: 'Saldos, folgas, aprovações e importação do ponto', cs });
+    secoes.push({ chave: 'bh', cor: COR_ADM, icone: 'dash', titulo: 'Gestão do Banco de Horas', sub: 'Saldos, folgas e aprovações da equipe', cs });
   }
-  // Administração do portal
-  if (ehPortalAdmin()) {
-    secoes.push({ chave: 'adm', cor: COR_ADM, icone: 'cal', titulo: 'Administração', sub: 'Calendário · só administrador', cs: [
-      { href: '#/feriados', icone: 'cal', titulo: 'Feriados', desc: 'Nacionais e locais, para os dois sistemas' },
-    ] });
+  // Administração (só no Banco de Horas: importar o ponto e os feriados, que valem para os dois sistemas)
+  if (temBH() && ehPortalAdmin()) {
+    const cs = [];
+    if (App.bh.perfil === 'administrador') cs.push({ href: '#/bh-importar', icone: 'baixar', titulo: 'Importar ponto semanal', desc: 'Planilha do ponto (banco 1012): atualiza os saldos', id: 'bh-importar' });
+    cs.push({ href: '#/feriados', icone: 'cal', titulo: 'Feriados', desc: 'Nacionais e locais, valem para a Rotina e o Banco de Horas' });
+    secoes.push({ chave: 'adm', cor: COR_ADM, icone: 'admin', titulo: 'Administração', sub: 'Só administrador', cs });
   }
   // Outros sistemas (links em js/config.js)
   const links = Array.isArray(CONFIG.LINKS) ? CONFIG.LINKS.filter((l) => l && l.url) : [];
@@ -90,6 +107,7 @@ Paginas.inicio = async (alvo) => {
     if (correcoes) pend.push(`<a class="lb-p quente" href="#/auditoria?correcoes"><b>${correcoes}</b><div><div class="t">Correções de apontamento</div><div class="d">Esperando a sua decisão</div></div></a>`);
     if (rotMes && rotMes.aderencia != null && ehGestor()) pend.push(`<a class="lb-p" href="#/dashboard"><b style="color:${COR_FAIXA[faixa(rotMes.aderencia)]}">${pct(rotMes.aderencia)}</b><div><div class="t">Aderência da equipe</div><div class="d">${NOME_ROTINA} · ${MESES[Number(h.slice(5, 7)) - 1].toLowerCase()}</div></div></a>`);
     if (ctrlMes && ctrlMes.aderencia != null) pend.push(`<a class="lb-p" href="#/dashboard"><b style="color:${COR_FAIXA[faixa(ctrlMes.aderencia)]}">${pct(ctrlMes.aderencia)}</b><div><div class="t">${meusControllers().length > 1 ? 'Seus controllers' : 'Seu controller'}</div><div class="d">Aderência em ${MESES[Number(h.slice(5, 7)) - 1].toLowerCase()}</div></div></a>`);
+    if (aboPend) pend.push(`<a class="lb-p quente" href="#/abonos"><b>${aboPend}</b><div><div class="t">Abonos para aprovar</div><div class="d">${esc(NOME_ROTINA)}</div></div></a>`);
     if (ausPend) pend.push(`<a class="lb-p quente" href="#/ausencias"><b>${ausPend}</b><div><div class="t">Ausências para aprovar</div><div class="d">Atestado, treinamento, férias</div></div></a>`);
     if (pedidosFolga) pend.push(`<a class="lb-p quente" href="#/bh-aprovacoes"><b>${pedidosFolga}</b><div><div class="t">Pedidos de folga</div><div class="d">Banco de Horas · aguardando aprovação</div></div></a>`);
     if (cancelamentos) pend.push(`<a class="lb-p" href="#/bh-aprovacoes?historico"><b>${cancelamentos}</b><div><div class="t">Folgas canceladas</div><div class="d">Pelos colaboradores · últimos 7 dias</div></div></a>`);
@@ -99,10 +117,11 @@ Paginas.inicio = async (alvo) => {
     alvo.querySelector('#lb-pend').classList.toggle('oculto', !pend.length);
   };
   // números dos cartões
-  const stat = (chave, id, texto, cls = '') => { const c = secoes.find((s) => s.chave === chave)?.cs.find((x) => x.id === id); if (c) { c.stat = texto; c.statCls = cls; } };
+  const stat = (chave, id, texto, cls = '') => { const c = secoes.flatMap((s) => s.cs).find((x) => x.id === id); if (c) { c.stat = texto; c.statCls = cls; } };
   desenhar();
 
   const tarefas = [];
+  if (typeof contarAbonosPendentes === 'function') tarefas.push(contarAbonosPendentes().then((n) => { aboPend = n; if (n) stat('rot', 'abo', `${n} para aprovar`, 'quente'); }));
   tarefas.push(contarAusenciasPendentes().then((n) => { ausPend = n; if (n) { stat('rot', 'aus', `${n} para aprovar`, 'quente'); stat('bh', 'aus', `${n} para aprovar`, 'quente'); } }));
   if (temRotina()) {
     if (App.eu.segue_rotina) tarefas.push(previsto(h, h).then((rows) => {

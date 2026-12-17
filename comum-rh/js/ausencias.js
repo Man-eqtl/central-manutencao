@@ -185,7 +185,7 @@ const ausPodeCancelar = (a, gestor) => ['pendente', 'aprovada'].includes(a.statu
    modo 'minhas': só as minhas (pedir); 'equipe': aprovar e lançar (sem as minhas); 'tudo': as duas coisas juntas.
    No Banco de Horas, quem é gestor e também colaborador tem as duas telas separadas no menu. */
 function ausModoPadrao() {
-  if (temRotina()) return 'tudo';
+  if (temRotina()) return App.eu.segue_rotina && !veOutros() ? 'minhas' : 'equipe';
   if (bhColaborador()) return 'minhas';
   return bhTemCadastro() ? 'equipe' : 'tudo';
 }
