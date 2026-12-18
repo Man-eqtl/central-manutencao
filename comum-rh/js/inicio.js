@@ -72,8 +72,7 @@ Paginas.inicio = async (alvo) => {
     if (!bhColaborador()) {
       secoes.push({ chave: 'bh', cor: COR_ADM, icone: 'dash', titulo: 'Acompanhamento', sub: 'Aprovações, saldos, folgas e escala da equipe', cs: [
         ...(bhDecide() ? [{ href: '#/aprovar', icone: 'check', titulo: 'Para aprovar', desc: 'Pedidos de folga e de ausência da equipe. Daqui também se lança ausência.', id: 'aprov' }] : []),
-        { href: '#/bh', icone: 'dash', titulo: 'Painel do Banco de Horas', desc: 'Saldos, folgas por dia, escala e pontos de atenção. Clique na pessoa para mexer nas folgas dela.', id: 'bh-painel' },
-        { href: '#/bh?confirmar', icone: 'check', titulo: 'Folgas a confirmar', desc: 'Folgas com data passada: realizada, parcial ou não aconteceu', id: 'bh-confirmar' },
+        { href: '#/bh', icone: 'dash', titulo: 'Painel do Banco de Horas', desc: 'Saldos, folgas por dia, escala e pontos de atenção. Clique na pessoa para programar, reprogramar ou cancelar folgas.', id: 'bh-painel' },
       ] });
     }
     if (ehPortalAdmin()) {
@@ -96,7 +95,6 @@ Paginas.inicio = async (alvo) => {
     if (rotMes && rotMes.aderencia != null && ehGestor()) pend.push(`<a class="lb-p" href="#/desempenho"><b style="color:${COR_FAIXA[faixa(rotMes.aderencia)]}">${pct(rotMes.aderencia)}</b><div><div class="t">Aderência da equipe</div><div class="d">${NOME_ROTINA} · ${MESES[Number(h.slice(5, 7)) - 1].toLowerCase()}</div></div></a>`);
     if (ctrlMes && ctrlMes.aderencia != null) pend.push(`<a class="lb-p" href="#/desempenho"><b style="color:${COR_FAIXA[faixa(ctrlMes.aderencia)]}">${pct(ctrlMes.aderencia)}</b><div><div class="t">${meusControllers().length > 1 ? 'Seus controllers' : 'Seu controller'}</div><div class="d">Aderência em ${MESES[Number(h.slice(5, 7)) - 1].toLowerCase()}</div></div></a>`);
     if (cancelamentos) pend.push(`<a class="lb-p" href="#/aprovar?folgas"><b>${cancelamentos}</b><div><div class="t">Folgas canceladas</div><div class="d">Pelos colaboradores · últimos 7 dias</div></div></a>`);
-    if (bhInfo?.pendentes && !bhColaborador()) pend.push(`<a class="lb-p quente" href="#/bh?confirmar"><b>${bhInfo.pendentes}</b><div><div class="t">Folgas a confirmar</div><div class="d">Banco de Horas · data já passou</div></div></a>`);
     if (novidades?.total) pend.push(`<a class="lb-p ${novidades.recusadas ? 'quente' : ''}" href="#/bh-minhas"><b>${novidades.total}</b><div><div class="t">Seus pedidos de folga</div><div class="d">${[novidades.aprovadas && `${novidades.aprovadas} aprovado(s)`, novidades.recusadas && `${novidades.recusadas} recusado(s)`].filter(Boolean).join(' · ')} nos últimos 7 dias</div></div></a>`);
     alvo.querySelector('#lb-pend').innerHTML = pend.join('');
     alvo.querySelector('#lb-pend').classList.toggle('oculto', !pend.length);
@@ -163,7 +161,6 @@ Paginas.inicio = async (alvo) => {
     const lim = Number((par.data || []).find((x) => x.unidade_id == null)?.valor ?? 20);
     bhInfo = { pessoas: data.length, elevado: data.filter((x) => Number(x.saldo_projetado) >= lim).length, pendentes: data.reduce((s, x) => s + (x.folgas_pendentes || 0), 0) };
     stat('bh', 'bh-painel', `${bhInfo.pessoas} pessoas · ${bhInfo.elevado} com saldo elevado`);
-    stat('bh', 'bh-confirmar', bhInfo.pendentes ? `${bhInfo.pendentes} aguardando` : 'Nada pendente', bhInfo.pendentes ? 'quente' : '');
   }));
   if (App.bh?.perfil === 'administrador') tarefas.push(sb.from('importacao').select('data_referencia').eq('status', 'confirmada').order('data_referencia', { ascending: false }).limit(1).then(({ data }) => {
     const d = data?.[0]?.data_referencia;
