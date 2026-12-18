@@ -102,7 +102,37 @@ function jM(l) {
     ent30: l.filter((x) => !x.pend && x.done && x.done > d(30) && x.done <= ref).length, ent28: l.filter((x) => !x.pend && x.done && x.done > d(28) && x.done <= ref).length,
   };
 }
-function kpiTxt(lbl, icone, valor, pe, cls = '') { return `<div class="card kpi entra ${cls}"><div class="lbl">${ic(icone)} ${lbl}</div><div class="val">${valor}</div><div class="pe">${pe}</div></div>`; }
+function kpiTxt(lbl, icone, valor, pe, cls = '', extra = '') { return `<div class="card kpi entra ${cls}${extra ? ' com-var' : ''}">${extra}<div class="lbl">${ic(icone)} ${lbl}</div><div class="val">${valor}</div><div class="pe">${pe}</div></div>`; }
+
+/* ---------- variação em relação ao fechamento do dia anterior ----------
+   Usa o histórico diário que o site já grava a cada carga (o mesmo do gráfico
+   de Evolução): pega o último dia ANTES da data de posição atual e soma as
+   bases visíveis (ou só a base do filtro). Sem dia anterior, não há seta. */
+function jAnterior(k = JUR.tipo) {
+  const ref = jRef(); const [kp, kv] = k === 'of' ? ['op', 'ov'] : ['pp', 'pv'];
+  const hs = (JUR.hist || []).filter((h) => h.data && String(h.data).slice(0, 10) < ref && (!JUR.base || h.base === JUR.base));
+  if (!hs.length) return null;
+  const dia = hs.reduce((a, h) => (String(h.data).slice(0, 10) > a ? String(h.data).slice(0, 10) : a), '');
+  const doDia = hs.filter((h) => String(h.data).slice(0, 10) === dia);
+  return { dia, pend: doDia.reduce((s, h) => s + Number(h[kp] || 0), 0), venc: doDia.reduce((s, h) => s + Number(h[kv] || 0), 0) };
+}
+const diaMes = (iso) => dataBR(iso).slice(0, 5);
+// selo no canto do cartão: queda = seta para baixo verde, alta = seta para cima vermelha
+function seloVar(d, dia) {
+  if (d == null) return '';
+  const cls = d < 0 ? 'cai' : d > 0 ? 'sobe' : 'igual';
+  return `<div class="kvar ${cls}" title="Em relação ao fechamento de ${dataBR(dia)}"><div class="kvar-n">${ic(d < 0 ? 'arrow-down' : d > 0 ? 'arrow-up' : 'equal')}<span>${d > 0 ? '+' : ''}${fmtN(d)}</span></div><div class="kvar-d">vs ${diaMes(dia)}</div></div>`;
+}
+// texto pronto para colar no grupo
+function textoWhats() {
+  const t = T(); const m = jM(jVis()); const a = jAnterior();
+  const sinal = (d) => (d == null ? '' : d < 0 ? `  🟢 ▼ ${fmtN(-d)}` : d > 0 ? `  🔴 ▲ ${fmtN(d)}` : '  ⚪ sem variação');
+  const vN = t.vN[0].toUpperCase() + t.vN.slice(1);
+  return [`*${t.nome} · ${dataBR(jRef())}*`, JUR.base ? `Base ${JUR.base}` : 'Todas as bases', '',
+    `Pendentes: *${fmtN(m.pend)}*${sinal(a ? m.pend - a.pend : null)}`,
+    `${vN}: *${fmtN(m.venc)}*${sinal(a ? m.venc - a.venc : null)}`, '',
+    a ? `_Variação em relação ao fechamento de ${dataBR(a.dia)}._` : '_Ainda não há um dia anterior guardado para comparar._'].join('\n');
+}
 const secao = (icone, txt, extra = '') => `<div class="secao-titulo">${ic(icone)} ${txt}${extra ? ` <span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:400">· ${extra}</span>` : ''}</div>`;
 
 /* ---------- casca: cabeçalho, escolha do tipo e abas ---------- */
@@ -162,9 +192,9 @@ Rotas.jur = async function jur(alvo, partes) {
 
 /* ---------- visão geral (do tipo escolhido) ---------- */
 function kpisTipo(m) {
-  const t = T();
-  const k1 = kpiTxt(`${t.curto} pendentes`, t.icone, fmtN(m.pend), `${fmtN(m.v7)} vencem em até 7 dias`);
-  const k2 = kpiTxt(`${t.curto} ${t.vN}`, 'alert-triangle', fmtN(m.venc), m.pend ? `${pct(m.venc, m.pend)} do pendente · mais antigo há ${fmtN(m.velho)} dias` : '—', m.venc ? 'bad' : 'ok');
+  const t = T(); const a = jAnterior();
+  const k1 = kpiTxt(`${t.curto} pendentes`, t.icone, fmtN(m.pend), `${fmtN(m.v7)} vencem em até 7 dias`, '', a ? seloVar(m.pend - a.pend, a.dia) : '');
+  const k2 = kpiTxt(`${t.curto} ${t.vN}`, 'alert-triangle', fmtN(m.venc), m.pend ? `${pct(m.venc, m.pend)} do pendente · mais antigo há ${fmtN(m.velho)} dias` : '—', m.venc ? 'bad' : 'ok', a ? seloVar(m.venc - a.venc, a.dia) : '');
   if (JUR.tipo === 'par') return k1 + k2
     + kpiTxt('Entregues no prazo', 'circle-check', pct(m.noPrazo, m.conc), `${fmtN(m.noPrazo)} de ${fmtN(m.conc)} pareceres concluídos em 12 meses`, m.conc && m.noPrazo / m.conc >= 0.9 ? 'ok' : 'warn')
     + kpiTxt('Entregas em 30 dias', 'checks', fmtN(m.ent30), 'pareceres concluídos no último mês', m.ent30 ? 'ok' : 'warn');
@@ -211,13 +241,15 @@ function tabelaAtrasados(l) {
 }
 async function jGeral(corpo) {
   const t = T(); const l = jVis(); const m = jM(l);
-  corpo.innerHTML = `${secao(t.icone, t.nome, JUR.base ? 'base ' + esc(JUR.base) : 'todas as bases')}<div class="grade g4">${kpisTipo(m)}</div>
+  const bWa = `<button class="btn btn-verde btn-mini sec-btn" id="jwhats" title="Copia o texto com pendentes, ${t.vN} e a variação">${ic('brand-whatsapp')} Copiar para o WhatsApp</button>`;
+  corpo.innerHTML = `${secao(t.icone, t.nome, JUR.base ? 'base ' + esc(JUR.base) : 'todas as bases').replace(/<\/div>$/, bWa + '</div>')}<div class="grade g4">${kpisTipo(m)}</div>
     ${secao('calendar-check', 'Compromissos de entrega', 'datas prometidas pelos responsáveis para ' + t.varios + ' pendentes')}<div class="grade g4">${kpisComp(m)}</div>
     <div class="card entra" style="margin-top:14px"><h3>${t.curto} ${t.vN} por base</h3><div class="cap">Quantidade por faixa de atraso. O nome abaixo da base é o responsável.</div>${graficoBases(l)}</div>
     <div class="card entra" id="jtop" style="margin-top:14px">${JUR.tipo === 'of'
       ? '<h3>Maiores multas em aberto</h3><div class="cap">As 10 obrigações pendentes com a maior multa atualizada. Clique na linha para abrir na fila.</div>' + tabelaMultas(l)
       : '<h3>Pareceres mais atrasados</h3><div class="cap">Os 10 pareceres pendentes há mais tempo depois da data limite. Clique na linha para abrir na fila.</div>' + tabelaAtrasados(l)}</div>`;
   $('#jtop').onclick = (e) => { const it = e.target.closest('[data-num]'); if (!it) return; JUR.busca = { [JUR.tipo]: it.dataset.num }; location.hash = '#/jur/fila'; };
+  $('#jwhats').onclick = async () => toast(await copiar(textoWhats()) ? 'Texto copiado. É só colar no grupo do WhatsApp.' : 'Não consegui copiar.', 'ok');
 }
 
 /* ---------- bases e responsáveis (do tipo escolhido) ---------- */
