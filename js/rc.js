@@ -158,7 +158,10 @@ function kpi(lbl, icone, alvo, pe, cls = '', suf = '', extra = '') {
    estavam as notas no fim de ontem: aberta se já tinha sido criada e ainda não
    tinha resposta; atrasada se, além disso, o prazo era anterior a ontem (a mesma
    regra do painel). Só vale com os filtros que não dependem do dia (base,
-   controller, tipo, busca); com filtro de prazo, mês ou ano, não há seta. */
+   controller, tipo, busca); com filtro de prazo, mês ou ano, não há seta.
+   Nota finalizada pela Central porque sumiu do export: o fim da avaria fica no
+   último dia útil ANTES da carga em que ela sumiu, então nesse dia ela ainda
+   aparecia aberta no painel. Por isso ela conta como aberta até o fim desse dia. */
 const rcDia = (v) => (v ? String(v).slice(0, 10) : '');
 function rcVarAtiva() { const f = RC.f; return ['abertas', ''].includes(f.status) && !f.prazo && !f.mes && !f.ano; }
 function rcAnterior() {
@@ -166,7 +169,7 @@ function rcAnterior() {
   const hoje = RC.cfg.hoje || hojeISO();
   const dia = new Date(Date.parse(hoje + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10);
   const abertas = filtrar(RC.dados, { semStatus: true }).filter((n) => (!n.criada_em || rcDia(n.criada_em) <= dia)
-    && (n.aberta || (n.respondida_em && rcDia(n.respondida_em) > dia)));
+    && (n.aberta || (n.respondida_em && (n.fechada_auto ? rcDia(n.respondida_em) >= dia : rcDia(n.respondida_em) > dia))));
   const atras = abertas.filter((n) => n.prazo && n.prazo < dia).length;
   return { dia, atras, noPrazo: abertas.length - atras };
 }
