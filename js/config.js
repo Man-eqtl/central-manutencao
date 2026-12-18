@@ -19,4 +19,9 @@ window.CONFIG = {
 
   // Endereço do Painel de Gestão (Rotina e Banco de Horas), usado nos atalhos da tela de acessos
   PORTAL_URL: '../painel-rh/',
+
+  // Quem vê o botão "Copiar para o WhatsApp" e a opção de ocultar as setas de variação
+  // (Pareceres, Obrigações de fazer e Reclamações). E-mails de login, entre aspas e separados por vírgula.
+  // Se ficar vazio, aparecem só para quem é administrador da Central.
+  WHATSAPP_EMAILS: [],
 };
