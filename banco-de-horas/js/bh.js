@@ -469,7 +469,7 @@ async function bhFicha(id, recarregar) {
 }
 
 /* ---------- não bate ponto (só o administrador) ---------- */
-const BH_SEM_PONTO = ['Gerente', 'Gerente executivo', 'Executivo', 'Líder', 'Outro cargo sem ponto'];
+const BH_SEM_PONTO = ['Gerente','Executivo'];
 function bhModalSemPonto(p, marcar, depois) {
   const m = abrirModal({
     titulo: marcar ? `Não bate ponto · ${esc(nomeBonito(p.nome))}` : `Voltar a mostrar · ${esc(nomeBonito(p.nome))}`,
