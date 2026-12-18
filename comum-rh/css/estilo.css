@@ -593,3 +593,20 @@ a.btn { text-decoration: none; }
 @keyframes raio-entra { from { transform: scale(.85); opacity: 0; } to { transform: none; opacity: 1; } }
 /* os blocos que carregam dentro da tela usam o mesmo raio, menor */
 .bloco-carregando .spinner { width: 54px; height: 54px; border: 0; border-radius: 15px; animation: none; background: var(--raio-fundo, #2B3F55) center / 30px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M18 5 9 18h6l-2 9 10-14h-6z' fill='%23E7B95B' fill-opacity='0' stroke='%23E7B95B' stroke-width='1.2' stroke-linejoin='round' stroke-dasharray='70' stroke-dashoffset='70'%3E%3Canimate attributeName='stroke-dashoffset' values='70;0;0;70' keyTimes='0;.5;.85;1' dur='1.8s' repeatCount='indefinite'/%3E%3Canimate attributeName='fill-opacity' values='0;0;1;0' keyTimes='0;.5;.7;1' dur='1.8s' repeatCount='indefinite'/%3E%3C/path%3E%3C/svg%3E"); box-shadow: 0 8px 22px rgba(43, 63, 85, .22); }
+
+/* BH: evolução do saldo acumulado */
+.bh-ev-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.bh-ev-cab h3 { margin: 0 0 2px; font-size: 15px; color: var(--ink); }
+.bh-ev-var { display: flex; flex-direction: column; align-items: flex-end; }
+.bh-ev-var b { font-size: 20px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.bh-ev-graf { position: relative; margin-top: 8px; overflow: hidden; }
+.bh-ev-graf svg { display: block; touch-action: pan-y; }
+.bh-ev-eixo { font-size: 11px; fill: var(--ink-3); font-variant-numeric: tabular-nums; }
+.bh-ev-val { font-size: 12px; font-weight: 700; fill: var(--ink); font-variant-numeric: tabular-nums; }
+.bh-ev-dv { font-size: 10.5px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+.bh-ev-dica { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgba(30,43,56,.14); padding: 8px 10px; font-size: 12px; color: var(--ink); min-width: 170px; }
+.bh-ev-dica-l { display: flex; justify-content: space-between; gap: 14px; margin-top: 3px; color: var(--ink-2); }
+.bh-ev-dica-l b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.bh-ev-tab { margin-top: 6px; }
+.bh-ev-tab summary { cursor: pointer; color: var(--ink-2); }
+@media (max-width: 640px) { .bh-ev-var { align-items: flex-start; } }

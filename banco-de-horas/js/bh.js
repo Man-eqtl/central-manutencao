@@ -92,7 +92,7 @@ async function bhCarregar(forcar = false) {
   BH.quando = Date.now();
   return BH.dados;
 }
-function bhInvalidar() { BH.dados = null; }
+function bhInvalidar() { BH.dados = null; BH.pos = null; }
 
 // feriados de uma pessoa: nacionais + os da base ou da regional dela
 function bhFeriadosPessoa(D, p) {
@@ -160,7 +160,8 @@ function bhCalcular(D, st) {
 Paginas.bh = async (alvo) => {
   if (location.hash.includes('?confirmar')) history.replaceState(null, '', '#/bh');
   alvo.innerHTML = '<div class="bloco-carregando"><div class="spinner"></div></div>';
-  const D = await bhCarregar();
+  const [D, POS] = await Promise.all([bhCarregar(), bhPosicoes().catch((e) => { console.warn('Evolução do saldo indisponível:', e.message); return null; })]);
+  let posicoes = POS;
   const hoje = hojeSP();
   if (!D.pessoas.length) { alvo.innerHTML = `<div class="card">${vazio('Nenhum colaborador no seu escopo do Banco de Horas.', 'relogio')}</div>`; return; }
   if (!stBH.de) {
@@ -238,10 +239,20 @@ Paginas.bh = async (alvo) => {
         <div class="kpi" style="--kpi-cor:${BH_COR.vermelho}"><div class="kpi-rot">Faltando (${N.length})</div><div class="kpi-val">${fmtH(Math.abs(soma(N, 'apos')))}</div><div class="kpi-det">${N.length} ficam negativos</div></div>
         <div class="kpi" style="--kpi-cor:${BH_COR.verde}"><div class="kpi-rot">Sobrando (${S.length})</div><div class="kpi-val">${fmtH(soma(S, 'apos'))}</div><div class="kpi-det">${S.length} continuam com saldo</div></div>
       </div>
+      ${posicoes ? '<div class="card mt bh-ev" id="bh-evol"></div>' : ''}
       ${pontos.length ? `<details class="bh-pontos mt"${pontos.length ? ' open' : ''}><summary>${ic('alerta')} Pontos de atenção (${pontos.length})</summary><ul>${pontos.map((p) => `<li>${p}</li>`).join('')}</ul></details>` : ''}
       <div class="abas mt">${abas.map(([k, r]) => `<button data-aba="${k}" class="${stBH.aba === k ? 'ativo' : ''}">${r}</button>`).join('')}</div>
       <div id="bh-aba"></div>`;
     corpo.querySelectorAll('.abas button').forEach((b) => b.onclick = () => { stBH.aba = b.dataset.aba; desenhar(); });
+    if (posicoes) {
+      const escG = D.pessoas.filter((p) => (!stBH.regional || p.regional === stBH.regional) && (!stBH.base || p.unidade === stBH.base));
+      const elG = corpo.querySelector('#bh-evol');
+      const graf = () => { elG.dataset.w = elG.clientWidth; bhGraficoEvolucao(elG, posicoes, escG, stBH.base || stBH.regional || escopoTxt); };
+      graf();
+      // só redesenha o gráfico se a largura mudar de verdade (no celular a barra do navegador dispara resize)
+      BH.redimGraf = () => { if (elG.isConnected && Number(elG.dataset.w) !== elG.clientWidth) graf(); };
+      if (!BH.ouveRedim) { BH.ouveRedim = true; let t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => BH.redimGraf?.(), 200); }); }
+    }
     corpo.querySelector('#bh-semponto')?.addEventListener('click', (e) => { e.preventDefault(); bhListaSemPonto(D, async () => { bhInvalidar(); const D2 = await bhCarregar(); Object.assign(D, D2); desenhar(); }); });
     const aba = corpo.querySelector('#bh-aba');
     ({ pessoas: bhAbaPessoas, confirmar: bhAbaConfirmar, dias: bhAbaDias, escala: bhAbaEscala, bases: bhAbaBases })[stBH.aba](aba, D, C, { N, Z, S, recarregar: async () => { bhInvalidar(); const D2 = await bhCarregar(); Object.assign(D, D2); desenhar(); } });
@@ -250,6 +261,93 @@ Paginas.bh = async (alvo) => {
   desenhaFiltros();
   desenhar();
 };
+
+/* ----- evolução do saldo acumulado: uma posição por planilha importada ----- */
+async function bhPosicoes() {
+  if (BH.pos && Date.now() - BH.posQuando < 120000) return BH.pos;
+  const imp = await sb.from('importacao').select('id,data_referencia').eq('status', 'confirmada');
+  if (imp.error) throw imp.error;
+  const ids = (imp.data || []).map((i) => i.id);
+  const pos = ids.length ? await buscarTudo(() => sb.from('posicao_saldo').select('id,colaborador_id,importacao_id,data_referencia,saldo_horas').in('importacao_id', ids).order('id')) : [];
+  // mesma data importada duas vezes: vale a planilha mais nova
+  const porData = new Map();
+  pos.forEach((r) => {
+    const m = porData.get(r.data_referencia) || new Map(); porData.set(r.data_referencia, m);
+    const a = m.get(r.colaborador_id);
+    if (!a || r.importacao_id > a.importacao_id) m.set(r.colaborador_id, { importacao_id: r.importacao_id, saldo: Number(r.saldo_horas) });
+  });
+  BH.pos = porData; BH.posQuando = Date.now();
+  return porData;
+}
+function bhSerieEvolucao(porData, ids) {
+  return [...porData.keys()].sort().map((d) => {
+    let total = 0, n = 0, neg = 0, hNeg = 0;
+    porData.get(d).forEach((v, id) => { if (!ids.has(id)) return; total += v.saldo; n++; if (v.saldo < -0.005) { neg++; hNeg += v.saldo; } });
+    return { d, total, n, neg, hNeg };
+  }).filter((x) => x.n > 0);
+}
+function bhEscalaY(min, max) {
+  if (max - min < 1) { min -= 5; max += 5; }
+  const folga = (max - min) * 0.15; min -= folga; max += folga;
+  const bruto = (max - min) / 4; const pot = 10 ** Math.floor(Math.log10(bruto));
+  const passo = [1, 2, 2.5, 5, 10].map((k) => k * pot).find((k) => k >= bruto);
+  const ini = Math.floor(min / passo) * passo; const fim = Math.ceil(max / passo) * passo;
+  const ticks = []; for (let v = ini; v <= fim + passo / 2; v += passo) ticks.push(Math.round(v * 100) / 100);
+  return { min: ini, max: fim, ticks };
+}
+function bhGraficoEvolucao(el, porData, pessoas, escopoTxt) {
+  if (!el) return;
+  const S = bhSerieEvolucao(porData, new Set(pessoas.map((p) => p.id)));
+  const diaMes = (iso) => `${iso.slice(8, 10)}/${BH_MES[Number(iso.slice(5, 7)) - 1]}`;
+  const cab = `<div class="bh-ev-cab"><div><h3>Evolução do saldo acumulado</h3><div class="small muted">Soma dos saldos de cada planilha do ponto importada · ${esc(escopoTxt)} · conta quem está hoje no painel</div></div>
+    ${S.length >= 2 ? (() => { const v = S[S.length - 1].total - S[S.length - 2].total; return `<div class="bh-ev-var"><span class="small muted">desde a planilha anterior</span><b>${v > 0.005 ? '▲ ' : v < -0.005 ? '▼ ' : ''}${sg(v)}</b></div>`; })() : ''}</div>`;
+  if (S.length < 2) {
+    el.innerHTML = `${cab}<div class="small muted" style="padding:14px 0 4px">${S.length ? `Só tem uma planilha importada até agora (${fmtData(S[0].d)}: <b>${fmtN(S[0].total)}</b>). O gráfico aparece a partir da segunda.` : 'Nenhuma planilha do ponto importada ainda.'}</div>`;
+    return;
+  }
+  const cs = getComputedStyle(el); const W = Math.max(280, el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)), H = 250, mL = 54, mR = 12, mT = 30, mB = 46, pX = 34;
+  const vals = S.map((x) => x.total);
+  const E = bhEscalaY(Math.min(...vals), Math.max(...vals));
+  const x = (i) => mL + pX + (i * (W - mL - mR - 2 * pX)) / (S.length - 1);
+  const y = (v) => mT + ((E.max - v) * (H - mT - mB)) / (E.max - E.min);
+  const rotTodos = S.length <= 8;
+  const passoX = Math.max(1, Math.ceil(S.length / Math.max(1, Math.floor((W - mL - mR) / 70))));
+  const linha = S.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.total).toFixed(1)}`).join('');
+  const area = `${linha}L${x(S.length - 1).toFixed(1)},${(H - mB).toFixed(1)}L${x(0).toFixed(1)},${(H - mB).toFixed(1)}Z`;
+  const svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Evolução do saldo acumulado do banco de horas">
+    ${E.ticks.map((t) => `<line x1="${mL}" x2="${W - mR}" y1="${y(t)}" y2="${y(t)}" stroke="${Math.abs(t) < 0.001 ? '#98A2B3' : '#E9EDF2'}" stroke-width="1"/>
+      <text x="${mL - 8}" y="${y(t) + 4}" text-anchor="end" class="bh-ev-eixo">${fmtN(t)}</text>`).join('')}
+    <path d="${area}" fill="#1A4468" opacity=".07"/>
+    <path d="${linha}" fill="none" stroke="#1A4468" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <line class="bh-ev-guia" x1="0" x2="0" y1="${mT - 6}" y2="${H - mB}" stroke="#7C8B9A" stroke-dasharray="3 3" style="display:none"/>
+    ${S.map((p, i) => {
+      const dv = i ? p.total - S[i - 1].total : null;
+      const mostraX = i % passoX === 0 || i === S.length - 1;
+      return `<circle cx="${x(i)}" cy="${y(p.total)}" r="4.5" fill="#1A4468" stroke="#fff" stroke-width="2"/>
+      ${rotTodos || i === S.length - 1 ? `<text x="${x(i)}" y="${y(p.total) - 11}" text-anchor="middle" class="bh-ev-val">${fmtN(p.total)}</text>` : ''}
+      ${mostraX ? `<text x="${x(i)}" y="${H - mB + 18}" text-anchor="middle" class="bh-ev-eixo">${diaMes(p.d)}</text>
+      ${dv != null ? `<text x="${x(i)}" y="${H - mB + 33}" text-anchor="middle" class="bh-ev-dv">${sg(dv)}</text>` : ''}` : ''}`;
+    }).join('')}
+    ${S.map((p, i) => { const a = i ? (x(i - 1) + x(i)) / 2 : mL; const b = i < S.length - 1 ? (x(i) + x(i + 1)) / 2 : W; return `<rect class="bh-ev-alvo" data-i="${i}" x="${a}" y="0" width="${b - a}" height="${H}" fill="transparent"/>`; }).join('')}
+  </svg>`;
+  el.innerHTML = `${cab}<div class="bh-ev-graf">${svg}<div class="bh-ev-dica" style="display:none"></div></div>
+    <details class="bh-ev-tab"><summary class="small">Ver em tabela</summary><div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Planilha até</th><th class="r">Saldo acumulado</th><th class="r">Variação</th><th class="r">Pessoas</th><th class="r">Com saldo negativo</th></tr></thead><tbody>
+      ${S.slice().reverse().map((p) => { const i = S.indexOf(p); const dv = i ? p.total - S[i - 1].total : null; return `<tr><td class="nowrap">${fmtData(p.d)}</td><td class="r num"><b>${fmtN(p.total)}</b></td><td class="r num">${dv == null ? '—' : sg(dv)}</td><td class="r num">${p.n}</td><td class="r num">${p.neg}${p.neg ? ` <span class="small muted">(${fmtN(p.hNeg)})</span>` : ''}</td></tr>`; }).join('')}
+    </tbody></table></div></details>`;
+  const graf = el.querySelector('.bh-ev-graf'); const dica = el.querySelector('.bh-ev-dica'); const guia = el.querySelector('.bh-ev-guia');
+  const mostrar = (i) => {
+    const p = S[i]; const dv = i ? p.total - S[i - 1].total : null;
+    guia.setAttribute('x1', x(i)); guia.setAttribute('x2', x(i)); guia.style.display = '';
+    dica.innerHTML = `<b>Planilha até ${fmtData(p.d)}</b><div class="bh-ev-dica-l"><span>Saldo acumulado</span><b>${fmtN(p.total)}</b></div>
+      ${dv != null ? `<div class="bh-ev-dica-l"><span>Desde ${diaMes(S[i - 1].d)}</span><b>${sg(dv)}</b></div>` : ''}
+      <div class="bh-ev-dica-l"><span>Pessoas</span><b>${p.n}</b></div><div class="bh-ev-dica-l"><span>Com saldo negativo</span><b>${p.neg}</b></div>`;
+    dica.style.display = '';
+    const esq = x(i) + 14 + dica.offsetWidth > W ? x(i) - 14 - dica.offsetWidth : x(i) + 14;
+    dica.style.left = `${Math.max(0, esq)}px`; dica.style.top = `${Math.max(0, y(p.total) - 40)}px`;
+  };
+  el.querySelectorAll('.bh-ev-alvo').forEach((r) => { r.addEventListener('pointerenter', () => mostrar(Number(r.dataset.i))); r.addEventListener('click', () => mostrar(Number(r.dataset.i))); });
+  graf.addEventListener('pointerleave', () => { dica.style.display = 'none'; guia.style.display = 'none'; });
+}
 
 /* ----- aba Pessoas ----- */
 function bhTabela(lista, cor) {
