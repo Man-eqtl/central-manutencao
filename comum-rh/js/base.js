@@ -784,6 +784,40 @@ function ligarMenu() {
     const l = gruposFechados().filter((x) => x !== g); if (fechar) l.push(g); guardarGrupos(l);
   });
 }
+/* ---------- animação de carregamento: o raio se desenha e acende ---------- */
+// aparece só se a tela demorar mais de 0,3 s, e fica pelo menos 0,5 s para não piscar
+const RAIO_D = 'M18 5 9 18h6l-2 9 10-14h-6z';
+function raioSVG(px = 44) {
+  const parado = !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const anim = parado ? '' : '<animate attributeName="stroke-dashoffset" values="70;0;0;70" keyTimes="0;.5;.85;1" dur="1.8s" repeatCount="indefinite"/>'
+    + '<animate attributeName="fill-opacity" values="0;0;1;0" keyTimes="0;.5;.7;1" dur="1.8s" repeatCount="indefinite"/>';
+  return `<svg class="raio-svg" width="${px}" height="${px}" viewBox="0 0 32 32" aria-hidden="true"><path d="${RAIO_D}" fill="#E7B95B" fill-opacity="${parado ? 1 : 0}" stroke="#E7B95B" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="70" stroke-dashoffset="${parado ? 0 : 70}">${anim}</path></svg>`;
+}
+function raioHTML(texto = '') {
+  return `<div class="raio-load" role="status" aria-live="polite"><div class="raio-selo">${raioSVG()}</div>${texto ? `<div class="raio-txt">${esc(texto)}</div>` : '<span class="sr-raio">Carregando</span>'}</div>`;
+}
+const Carregando = { t: null, h: null, desde: 0 };
+function mostrarCarregando(texto = '', imediato = false) {
+  clearTimeout(Carregando.t); clearTimeout(Carregando.h);
+  const abrir = () => {
+    let el = document.getElementById('carregando-raio');
+    if (!el) { el = document.createElement('div'); el.id = 'carregando-raio'; document.body.appendChild(el); }
+    const main = document.getElementById('conteudo');
+    const topo = document.querySelector('.topo, .topo-mobile');
+    el.style.left = Math.max(0, main ? main.getBoundingClientRect().left : 0) + 'px';
+    el.style.top = Math.max(0, topo ? topo.getBoundingClientRect().bottom : 0) + 'px';
+    el.innerHTML = raioHTML(texto);
+    el.classList.add('on'); Carregando.desde = Date.now();
+  };
+  if (imediato) abrir(); else Carregando.t = setTimeout(abrir, 300);
+}
+function esconderCarregando() {
+  clearTimeout(Carregando.t); Carregando.t = null;
+  const el = document.getElementById('carregando-raio');
+  if (!el || !el.classList.contains('on')) return;
+  Carregando.h = setTimeout(() => el.classList.remove('on'), Math.max(0, 500 - (Date.now() - Carregando.desde)));
+}
+
 function montarLayout() {
   const p = App.pessoa;
   document.getElementById('app').innerHTML = `
@@ -838,6 +872,8 @@ async function rotear() {
   App.paginaAtual = rota;
   const alvo = document.getElementById('conteudo');
   window.scrollTo(0, 0);
+  const nomeTela = itensMenu().find((i) => i.rota === rota)?.rot;
+  mostrarCarregando(nomeTela ? `Abrindo ${nomeTela}…` : 'Carregando…');
   try {
     await Paginas[rota](alvo);
   } catch (e) {
