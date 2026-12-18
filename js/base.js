@@ -283,9 +283,11 @@ function raioSVG(px = 44) {
 function raioHTML(texto = '') {
   return `<div class="raio-load" role="status" aria-live="polite"><div class="raio-selo">${raioSVG()}</div>${texto ? `<div class="raio-txt">${esc(texto)}</div>` : '<span class="sr-raio">Carregando</span>'}</div>`;
 }
-const Carregando = { t: null, h: null, desde: 0 };
+const Carregando = { t: null, h: null, desde: 0, vez: 0 };
+// devolve o número desta abertura: quem chamou passa ele para esconder (uma tela antiga que termina depois não apaga o raio da nova)
 function mostrarCarregando(texto = '', imediato = false) {
   clearTimeout(Carregando.t); clearTimeout(Carregando.h);
+  const vez = ++Carregando.vez;
   const abrir = () => {
     let el = document.getElementById('carregando-raio');
     if (!el) { el = document.createElement('div'); el.id = 'carregando-raio'; document.body.appendChild(el); }
@@ -297,8 +299,10 @@ function mostrarCarregando(texto = '', imediato = false) {
     el.classList.add('on'); Carregando.desde = Date.now();
   };
   if (imediato) abrir(); else Carregando.t = setTimeout(abrir, 300);
+  return vez;
 }
-function esconderCarregando() {
+function esconderCarregando(vez) {
+  if (vez && vez !== Carregando.vez) return;
   clearTimeout(Carregando.t); Carregando.t = null;
   const el = document.getElementById('carregando-raio');
   if (!el || !el.classList.contains('on')) return;
@@ -364,14 +368,14 @@ async function rotear() {
   const fn = Rotas[chave] || Rotas[''];
   App.rota = chave;
   const nomes = { '': 'Início', admin: 'Administração', rc: App.sistemas.find((s) => s.id === 'reclamacoes')?.nome, jur: App.sistemas.find((s) => s.id === 'juridico')?.nome };
-  mostrarCarregando(nomes[chave] ? `Abrindo ${nomes[chave]}…` : 'Carregando…');
+  const vez = mostrarCarregando(nomes[chave] ? `Abrindo ${nomes[chave]}…` : 'Carregando…');
   try {
     alvo.classList.remove('pagina'); void alvo.offsetWidth; alvo.classList.add('pagina');
     await fn(alvo, partes.slice(1));
   } catch (e) {
     console.error(e);
     alvo.innerHTML = `<div class="card"><div class="erro-box" style="margin:0">Não carregou: ${esc(erroMsg(e))}</div></div>`;
-  } finally { esconderCarregando(); }
+  } finally { esconderCarregando(vez); }
 }
 
 async function iniciar() {
