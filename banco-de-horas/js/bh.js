@@ -19,7 +19,7 @@ const BH_COR = { azul: '#1A4468', azulClaro: '#7FB8E8', vermelho: '#C8352E', ver
 const BH_CORES_GRUPO = ['#1A4468', '#7FB8E8', '#E7B95B', '#8E7CC3', '#4FA38A', '#D97B52'];
 
 const BH = { dados: null, quando: 0 };
-const stBH = { aba: 'pessoas', regional: '', base: '', sit: '', busca: '', de: null, ate: null, dia: null };
+const stBH = { pontosAberto: true, graficoAberto: true, aba: 'pessoas', regional: '', base: '', sit: '', busca: '', de: null, ate: null, dia: null };
 
 const bhPodeEditar = () => ['administrador', 'executivo', 'gerente'].includes(App.bh?.perfil);
 const bhEhAdmin = () => App.bh?.perfil === 'administrador';
@@ -239,16 +239,18 @@ Paginas.bh = async (alvo) => {
         <div class="kpi" style="--kpi-cor:${BH_COR.vermelho}"><div class="kpi-rot">Faltando (${N.length})</div><div class="kpi-val">${fmtH(Math.abs(soma(N, 'apos')))}</div><div class="kpi-det">${N.length} ficam negativos</div></div>
         <div class="kpi" style="--kpi-cor:${BH_COR.verde}"><div class="kpi-rot">Sobrando (${S.length})</div><div class="kpi-val">${fmtH(soma(S, 'apos'))}</div><div class="kpi-det">${S.length} continuam com saldo</div></div>
       </div>
-      ${posicoes ? '<div class="card mt bh-ev" id="bh-evol"></div>' : ''}
-      ${pontos.length ? `<details class="bh-pontos mt"${pontos.length ? ' open' : ''}><summary>${ic('alerta')} Pontos de atenção (${pontos.length})</summary><ul>${pontos.map((p) => `<li>${p}</li>`).join('')}</ul></details>` : ''}
+      ${posicoes ? `<details class="card mt bh-ev bh-recolhe" id="bh-evol"${stBH.graficoAberto ? ' open' : ''}></details>` : ''}
+      ${pontos.length ? `<details class="bh-pontos bh-recolhe mt" id="bh-pontos"${stBH.pontosAberto ? ' open' : ''}><summary>${ic('alerta')} Pontos de atenção (${pontos.length})</summary><ul>${pontos.map((p) => `<li>${p}</li>`).join('')}</ul></details>` : ''}
       <div class="abas mt">${abas.map(([k, r]) => `<button data-aba="${k}" class="${stBH.aba === k ? 'ativo' : ''}">${r}</button>`).join('')}</div>
       <div id="bh-aba"></div>`;
+    corpo.querySelector('#bh-pontos')?.addEventListener('toggle', (e) => { stBH.pontosAberto = e.target.open; });
     corpo.querySelectorAll('.abas button').forEach((b) => b.onclick = () => { stBH.aba = b.dataset.aba; desenhar(); });
     if (posicoes) {
       const escG = D.pessoas.filter((p) => (!stBH.regional || p.regional === stBH.regional) && (!stBH.base || p.unidade === stBH.base));
       const elG = corpo.querySelector('#bh-evol');
       const graf = () => { elG.dataset.w = elG.clientWidth; bhGraficoEvolucao(elG, posicoes, escG, stBH.base || stBH.regional || escopoTxt); };
       graf();
+      elG.addEventListener('toggle', () => { stBH.graficoAberto = elG.open; if (elG.open && Number(elG.dataset.w) !== elG.clientWidth) graf(); });
       // só redesenha o gráfico se a largura mudar de verdade (no celular a barra do navegador dispara resize)
       BH.redimGraf = () => { if (elG.isConnected && Number(elG.dataset.w) !== elG.clientWidth) graf(); };
       if (!BH.ouveRedim) { BH.ouveRedim = true; let t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => BH.redimGraf?.(), 200); }); }
@@ -299,8 +301,8 @@ function bhGraficoEvolucao(el, porData, pessoas, escopoTxt) {
   if (!el) return;
   const S = bhSerieEvolucao(porData, new Set(pessoas.map((p) => p.id)));
   const diaMes = (iso) => `${iso.slice(8, 10)}/${BH_MES[Number(iso.slice(5, 7)) - 1]}`;
-  const cab = `<div class="bh-ev-cab"><div><h3>Evolução do saldo acumulado</h3><div class="small muted">Soma dos saldos de cada planilha do ponto importada · ${esc(escopoTxt)} · conta quem está hoje no painel</div></div>
-    ${S.length >= 2 ? (() => { const v = S[S.length - 1].total - S[S.length - 2].total; return `<div class="bh-ev-var"><span class="small muted">desde a planilha anterior</span><b>${v > 0.005 ? '▲ ' : v < -0.005 ? '▼ ' : ''}${sg(v)}</b></div>`; })() : ''}</div>`;
+  const cab = `<summary class="bh-ev-cab"><div><h3>Evolução do saldo acumulado</h3><div class="small muted">Soma dos saldos de cada planilha do ponto importada · ${esc(escopoTxt)} · conta quem está hoje no painel</div></div>
+    ${S.length >= 2 ? (() => { const v = S[S.length - 1].total - S[S.length - 2].total; return `<div class="bh-ev-var"><span class="small muted">desde a planilha anterior</span><b>${v > 0.005 ? '▲ ' : v < -0.005 ? '▼ ' : ''}${sg(v)}</b></div>`; })() : ''}</summary>`;
   if (S.length < 2) {
     el.innerHTML = `${cab}<div class="small muted" style="padding:14px 0 4px">${S.length ? `Só tem uma planilha importada até agora (${fmtData(S[0].d)}: <b>${fmtN(S[0].total)}</b>). O gráfico aparece a partir da segunda.` : 'Nenhuma planilha do ponto importada ainda.'}</div>`;
     return;
