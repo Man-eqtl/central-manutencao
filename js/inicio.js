@@ -100,7 +100,7 @@ function abrirSistema(s) {
   if (s.opcoes?.length) { escolherDestino(s); return; }
   const url = linkDo(s);
   if (s.tipo === 'interno') location.hash = url.startsWith('#') ? url : '#/' + s.id;
-  else if (s.tipo === 'portal') location.href = url;
+  else if (s.tipo === 'portal') { mostrarCarregando(`Abrindo ${s.nome}…`, true); location.href = url; }
   else window.open(url, '_blank', 'noopener');
 }
 
