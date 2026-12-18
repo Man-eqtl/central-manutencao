@@ -98,8 +98,14 @@ const ehAdmin = () => !!App.eu?.admin;
 // o botão de copiar e a opção de ocultar as setas aparecem só para quem está em CONFIG.WHATSAPP_EMAILS
 // (ou, com a lista vazia, para os administradores da Central)
 function podeWhats() {
-  const lista = (CONFIG.WHATSAPP_EMAILS || []).map((e) => String(e).trim().toLowerCase()).filter(Boolean);
-  return lista.length ? lista.includes(String(App.eu?.email || '').toLowerCase()) : ehAdmin();
+  const lista = (CONFIG.WHATSAPP_USUARIOS || []).map((e) => String(e).trim().toLowerCase()).filter(Boolean);
+  return lista.length ? lista.includes(App.euImpressao || '') : ehAdmin();
+}
+async function impressaoEmail(email) {
+  try {
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(email || '').trim().toLowerCase()));
+    return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  } catch { return ''; }
 }
 // ocultar as setas vale para este navegador e para as três telas
 const setasOcultas = () => { try { return localStorage.getItem('central:setas') === 'ocultas'; } catch { return false; } };
@@ -129,6 +135,7 @@ async function carregarSessao() {
   if (eu.error) throw eu.error;
   if (sis.error) throw sis.error;
   App.eu = eu.data; App.sistemas = sis.data || [];
+  App.euImpressao = await impressaoEmail(App.eu?.email);
 }
 
 /* ---------- login ---------- */
