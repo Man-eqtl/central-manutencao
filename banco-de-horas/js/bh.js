@@ -600,6 +600,36 @@ function bhModalReprogramar(f, depois) {
     catch (e) { toast(erroMsg(e), 'erro'); ev.target.disabled = false; }
   };
 }
+// folga já realizada: o gestor da pessoa corrige as horas ou marca que não aconteceu
+function bhModalRevisar(f, p, depois) {
+  const m = abrirModal({
+    titulo: 'Revisar folga realizada',
+    corpo: `<div class="small muted" style="margin-bottom:12px">${esc(nomeBonito(p.nome))} · ${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · registrada com <b>${fmtN(f.horas_realizadas)}</b> (jornada atual ${fmtN(p.jornada_horas)}). O registro é corrigido e a diferença fica no histórico, com o motivo.</div>
+      <div class="campo"><label>O que corrigir</label><select class="input" id="rv-acao"><option value="horas">As horas da folga estão erradas</option><option value="nao_aconteceu">A folga não aconteceu</option></select></div>
+      <div class="campo" id="rv-hc"><label>Horas de verdade <span class="muted" style="font-weight:400">(7,5 = 7h30)</span></label><input type="number" step="0.25" min="0.25" class="input" id="rv-h" value="${f.modalidade === 'dia' ? p.jornada_horas : f.horas_realizadas}"><div class="small muted mt-s" id="rv-dif"></div></div>
+      <div class="campo"><label>Motivo</label><input class="input" id="rv-mot" maxlength="300" placeholder="Ex.: a jornada dele é de 8h"></div>`,
+    rodape: `<button class="btn" data-fechar>Voltar</button><button class="btn btn-primario" id="rv-ok">${ic('check')} Salvar revisão</button>`,
+  });
+  const acao = m.querySelector('#rv-acao'); const h = m.querySelector('#rv-h');
+  const ref = p.data_referencia; const coberta = ref && f.data <= ref;
+  const atualizar = () => {
+    m.querySelector('#rv-hc').style.display = acao.value === 'horas' ? '' : 'none';
+    const d = acao.value === 'horas' ? Number(h.value || 0) - f.horas_realizadas : -f.horas_realizadas;
+    m.querySelector('#rv-dif').textContent = coberta
+      ? 'O saldo não muda: ele vem da planilha do ponto, que já cobre esta data. Só o registro da folga é corrigido.'
+      : d > 0 ? `Sai mais ${fmtN(d)} do saldo.` : d < 0 ? `Volta ${fmtN(-d)} para o saldo.` : 'Sem diferença.';
+  };
+  acao.onchange = atualizar; h.oninput = atualizar; atualizar();
+  m.querySelector('#rv-ok').onclick = async (ev) => {
+    const mot = m.querySelector('#rv-mot').value.trim();
+    if (mot.length < 5) return toast('Explique o motivo da revisão.', 'erro');
+    ev.target.disabled = true;
+    const { error } = await sb.rpc('bh_revisar_folga', { p_folga: f.id, p_acao: acao.value, p_horas: acao.value === 'horas' ? Number(h.value) : null, p_motivo: mot });
+    if (error) { ev.target.disabled = false; return toast(erroMsg(error), 'erro'); }
+    fecharModal(); bhInvalidar(); toast('Folga revisada.', 'ok'); await depois?.();
+  };
+}
+
 function bhModalCancelar(f, depois, motivoPadrao = '') {
   const m = abrirModal({
     titulo: motivoPadrao ? 'A folga não aconteceu' : 'Cancelar folga',
