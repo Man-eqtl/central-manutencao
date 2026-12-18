@@ -796,9 +796,11 @@ function raioSVG(px = 44) {
 function raioHTML(texto = '') {
   return `<div class="raio-load" role="status" aria-live="polite"><div class="raio-selo">${raioSVG()}</div>${texto ? `<div class="raio-txt">${esc(texto)}</div>` : '<span class="sr-raio">Carregando</span>'}</div>`;
 }
-const Carregando = { t: null, h: null, desde: 0 };
+const Carregando = { t: null, h: null, desde: 0, vez: 0 };
+// devolve o número desta abertura: quem chamou passa ele para esconder (uma tela antiga que termina depois não apaga o raio da nova)
 function mostrarCarregando(texto = '', imediato = false) {
   clearTimeout(Carregando.t); clearTimeout(Carregando.h);
+  const vez = ++Carregando.vez;
   const abrir = () => {
     let el = document.getElementById('carregando-raio');
     if (!el) { el = document.createElement('div'); el.id = 'carregando-raio'; document.body.appendChild(el); }
@@ -810,8 +812,10 @@ function mostrarCarregando(texto = '', imediato = false) {
     el.classList.add('on'); Carregando.desde = Date.now();
   };
   if (imediato) abrir(); else Carregando.t = setTimeout(abrir, 300);
+  return vez;
 }
-function esconderCarregando() {
+function esconderCarregando(vez) {
+  if (vez && vez !== Carregando.vez) return;
   clearTimeout(Carregando.t); Carregando.t = null;
   const el = document.getElementById('carregando-raio');
   if (!el || !el.classList.contains('on')) return;
@@ -873,13 +877,13 @@ async function rotear() {
   const alvo = document.getElementById('conteudo');
   window.scrollTo(0, 0);
   const nomeTela = itensMenu().find((i) => i.rota === rota)?.rot;
-  mostrarCarregando(nomeTela ? `Abrindo ${nomeTela}…` : 'Carregando…');
+  const vez = mostrarCarregando(nomeTela ? `Abrindo ${nomeTela}…` : 'Carregando…');
   try {
     await Paginas[rota](alvo);
   } catch (e) {
     console.error(e);
     alvo.innerHTML = `<div class="card"><div class="erro-box" style="margin:0">Erro ao carregar: ${esc(erroMsg(e))}</div></div>`;
-  }
+  } finally { esconderCarregando(vez); }
 }
 
 async function iniciarSessao() {
