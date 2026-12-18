@@ -7,6 +7,8 @@
 const BH_ABERTAS = ['programada', 'reprogramada', 'pendente'];   // entram no saldo projetado
 const BH_APROVADAS = ['programada', 'reprogramada'];              // aprovadas, o ponto ainda não cobriu
 const bhPeloPonto = (f) => f.status === 'realizada' && /^Realizada pelo ponto/.test(f.justificativa || '');
+// horas da folga: as realizadas quando já aconteceu (inclusive revisada), senão as previstas
+const bhHorasFolga = (f) => (['realizada', 'parcial'].includes(f.status) && f.horas_realizadas != null ? f.horas_realizadas : f.horas_previstas);
 const bhRotStatus = (f) => (bhPeloPonto(f) ? 'Realizada (pelo ponto)' : BH_STATUS[f.status]);
 const BH_INATIVA = ['cancelada', 'recusada'];
 const BH_STATUS = { programada: 'Programada', reprogramada: 'Reprogramada', pendente: 'Aguardando aprovação', realizada: 'Realizada', parcial: 'Parcialmente realizada', cancelada: 'Cancelada', recusada: 'Recusada' };
@@ -301,7 +303,7 @@ function bhAbaDias(el, D, C) {
   const cores = Object.fromEntries(grupos.map((g, i) => [g, BH_CORES_GRUPO[i % BH_CORES_GRUPO.length]]));
   const v = C.validas.filter((f) => ids.has(f.colaborador_id));
   const porDia = {};
-  v.forEach((f) => { const p = porId.get(f.colaborador_id); (porDia[f.data] ||= []).push({ g: p.regional, n: nomeBonito(p.nome), u: p.unidade, h: f.horas_previstas }); });
+  v.forEach((f) => { const p = porId.get(f.colaborador_id); (porDia[f.data] ||= []).push({ g: p.regional, n: nomeBonito(p.nome), u: p.unidade, h: bhHorasFolga(f) }); });
   const ausV = (C.ausP || []).filter((a) => ids.has(a.colaborador_id) && !v.some((f) => f.colaborador_id === a.colaborador_id && f.data === a.data));
   ausV.forEach((a) => { const p = porId.get(a.colaborador_id); (porDia[a.data] ||= []).push({ g: p.regional, n: nomeBonito(p.nome), u: p.unidade, aus: bhAusTxt(a) }); });
   Object.values(porDia).forEach((l) => l.sort((a, b) => a.g.localeCompare(b.g) || a.n.localeCompare(b.n)));
@@ -363,7 +365,7 @@ function bhAbaEscala(el, D, C, { recarregar }) {
       const fer = bhFeriadosPessoa(D, p); const au = bhAusPessoa(D, p.id);
       return `<tr><td class="rl clicavel" data-ficha="${p.id}">${esc(nomeBonito(p.nome))}</td>${dias.map((d) => {
         const r = idx.get(`${p.id}|${d}`);
-        if (r) { const real = ['realizada', 'parcial'].includes(r.status); return `<td class="c"><i class="${real ? 'ok' : r.status === 'pendente' ? 'pd' : r.modalidade === 'dia' ? 'x' : 'hr'}" title="${esc(`${rotDia(d)} · folga ${fmtN(r.horas_previstas)} · ${BH_STATUS[r.status].toLowerCase()}`)}"></i></td>`; }
+        if (r) { const real = ['realizada', 'parcial'].includes(r.status); return `<td class="c"><i class="${real ? 'ok' : r.status === 'pendente' ? 'pd' : r.modalidade === 'dia' ? 'x' : 'hr'}" title="${esc(`${rotDia(d)} · folga ${fmtN(bhHorasFolga(r))} · ${bhRotStatus(r).toLowerCase()}`)}"></i></td>`; }
         if (au[d]) return `<td class="c"><i class="${au[d].status === 'pendente' ? 'aup' : 'au'}" title="${esc(`${rotDia(d)} · ${bhAusTxt(au[d])}`)}"></i></td>`;
         if (fer[d]) return `<td class="c"><i class="f" title="${esc(`${rotDia(d)} · ${fer[d]}`)}"></i></td>`;
         return `<td class="c"><i title="${rotDia(d)}"></i></td>`;
@@ -441,7 +443,7 @@ async function bhFicha(id, recarregar) {
   for (let d = ini; d <= fim; d = addDias(d, 1)) {
     const f = mapa[d];
     let cls = `bh-d mini ${semanaSeg(d) >= 5 ? 'we' : ''} ${d < stBH.de || d > stBH.ate ? 'out' : ''}`; let txt = '';
-    if (f) { cls += ['realizada', 'parcial'].includes(f.status) ? ' fo ok' : ' fo'; txt = `${fmtN(f.horas_previstas)}${['programada', 'reprogramada'].includes(f.status) ? '' : `<br>${esc(bhRotStatus(f).toLowerCase())}`}`; }
+    if (f) { cls += ['realizada', 'parcial'].includes(f.status) ? ' fo ok' : ' fo'; txt = `${fmtN(bhHorasFolga(f))}${['programada', 'reprogramada'].includes(f.status) ? '' : `<br>${esc(bhRotStatus(f).toLowerCase())}`}`; }
     else if (au[d]) { cls += ' au'; txt = `<span class="bh-aus">${esc(bhAusTxt(au[d]))}</span>`; }
     else if (fer[d]) { cls += ' fe'; txt = '<span class="bh-fer">Feriado</span>'; }
     const rot = Number(d.slice(8, 10)) + (d.slice(8, 10) === '01' && d > ini ? `/${BH_MES[Number(d.slice(5, 7)) - 1]}` : '');
@@ -952,7 +954,7 @@ Paginas['bh-minhas'] = async (alvo) => {
     const o = occ.get(d); const f = porData.get(d); const passado = d < hoje; const util = ehUtil(d) && !fer[d];
     const nivel = !o || !o.limite ? '' : o.pessoas >= o.limite ? 'cheio' : o.pessoas / o.limite >= 0.66 ? 'quase' : '';
     let marca = '';
-    if (f) marca = `<span class="mh-f ${f.status === 'pendente' ? 'pd' : ''}">${f.status === 'pendente' ? 'pedido' : 'folga'} ${fmtN(f.horas_previstas)}</span>`;
+    if (f) marca = `<span class="mh-f ${f.status === 'pendente' ? 'pd' : ''}">${f.status === 'pendente' ? 'pedido' : 'folga'} ${fmtN(bhHorasFolga(f))}</span>`;
     else if (au[d]) marca = `<span class="bh-aus">${esc(bhAusTxt(au[d]))}</span>`;
     else if (fer[d]) marca = `<span class="bh-fer" title="${esc(fer[d])}">Feriado</span>`;
     const bloq = f || au[d];
