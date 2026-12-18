@@ -19,10 +19,14 @@ function classeCard(s) {
   return 'aberto-hoje';
 }
 
-Paginas.rotina = async (alvo) => {
+// 'minha': a rotina de hoje de quem preenche; 'equipe': o gestor escolhe a pessoa
+Paginas.rotina = (alvo) => rotinaPagina(alvo, App.eu.segue_rotina ? 'minha' : 'equipe');
+Paginas.equipe = (alvo) => rotinaPagina(alvo, 'equipe');
+async function rotinaPagina(alvo, modo) {
   const hoje = hojeSP();
-  const lideres = lideresVisiveis();
-  if (!stRot.usuario || !lideres.some((u) => u.id === stRot.usuario)) stRot.usuario = App.eu.segue_rotina ? App.eu.id : lideres[0]?.id;
+  const lideres = modo === 'minha' ? [App.eu] : lideresVisiveis().filter((u) => u.id !== App.eu.id);
+  if (modo === 'minha') stRot.usuario = App.eu.id;
+  else { if (!stRot.equipe || !lideres.some((u) => u.id === stRot.equipe)) stRot.equipe = lideres[0]?.id; stRot.usuario = stRot.equipe; }
   if (!stRot.data || stRot.data > hoje) stRot.data = hoje;
   if (!stRot.usuario) { alvo.innerHTML = `<div class="card">${vazio('Nenhuma pessoa com rotina cadastrada.', 'usuarios')}</div>`; return; }
 
@@ -32,8 +36,8 @@ Paginas.rotina = async (alvo) => {
   const metaEditavel = (dataIso) => ehAdmin() || (ehMinha() && inicioMes(dataIso || hoje) === inicioMes(hoje));
 
   alvo.innerHTML = `<div class="rotina-col">
-    <div class="pagina-cab"><div><h1>${ehMinha() ? 'Minha Rotina' : `Rotina de ${esc(pessoa()?.nome || '')}`}</h1><p>Registre o cumprimento das atividades do dia</p></div></div>
-    ${veOutros() ? `<div class="card"><div class="campo"><label>Pessoa</label><select class="input" id="r-lider">${lideres.map((u) => `<option value="${u.id}" ${u.id === stRot.usuario ? 'selected' : ''}>${esc(u.nome)} · ${esc(PERFIL_ROT[u.perfil] || u.perfil)}${u.base ? ' · ' + esc(u.base) : u.regional ? ' · ' + esc(u.regional) : ''}</option>`).join('')}</select></div></div>` : ''}
+    <div class="pagina-cab"><div><h1>${ehMinha() ? 'Rotina de hoje' : 'Rotina da equipe'}</h1><p>${ehMinha() ? 'Registre o cumprimento das atividades do dia' : 'Veja o dia de cada pessoa. Se alguém faltou ou teve um problema no dia, lance a ausência ou o abono por aqui.'}</p></div></div>
+    ${modo === 'equipe' ? `<div class="card"><div class="campo"><label>Pessoa</label><select class="input" id="r-lider">${lideres.map((u) => `<option value="${u.id}" ${u.id === stRot.usuario ? 'selected' : ''}>${esc(u.nome)} · ${esc(PERFIL_ROT[u.perfil] || u.perfil)}${u.base ? ' · ' + esc(u.base) : u.regional ? ' · ' + esc(u.regional) : ''}</option>`).join('')}</select></div></div>` : ''}
     <div class="card"><div class="navdata">
       <button class="icone-btn" id="r-ant" title="Dia útil anterior">${ic('esq')}</button>
       <div class="centro"><input type="date" class="input" id="r-data" value="${stRot.data}" max="${hoje}" style="width:auto"><span class="dia-nome" id="r-dia"></span><span id="r-estado"></span></div>
@@ -45,7 +49,7 @@ Paginas.rotina = async (alvo) => {
   const corpo = alvo.querySelector('#r-corpo');
   const metasEl = alvo.querySelector('#r-metas');
   const sel = alvo.querySelector('#r-lider');
-  if (sel) sel.onchange = () => { stRot.usuario = sel.value; stRot.abertas.clear(); Paginas.rotina(alvo); };
+  if (sel) sel.onchange = () => { stRot.equipe = sel.value; stRot.abertas.clear(); rotinaPagina(alvo, modo); };
   alvo.querySelector('#r-data').onchange = (e) => { if (e.target.value) { stRot.data = e.target.value > hoje ? hoje : e.target.value; stRot.abertas.clear(); carregar(); } };
   const pula = (n) => { let d = addDias(stRot.data, n); while (!ehUtil(d)) d = addDias(d, n); if (d > hoje) return; stRot.data = d; alvo.querySelector('#r-data').value = d; stRot.abertas.clear(); carregar(); };
   alvo.querySelector('#r-ant').onclick = () => pula(-1);
@@ -87,18 +91,27 @@ Paginas.rotina = async (alvo) => {
     mostrarAbono().catch((e) => console.warn(e));
   }
 
-  // abono do dia: mostra o pedido (se houver) ou o botão para pedir (só a própria pessoa, hoje ou até 7 dias atrás)
+  // abono do dia: mostra o pedido (se houver) ou o botão para pedir (só a própria pessoa, hoje ou até 7 dias atrás).
+  // Na rotina da equipe, o gestor lança a ausência ou o abono do dia da pessoa por aqui.
   async function mostrarAbono() {
     const d = stRot.data; const est = alvo.querySelector('#r-estado');
+    if (modo === 'equipe') {
+      est.querySelectorAll('.r-abono-x').forEach((x) => x.remove());
+      const p = pessoa();
+      est.insertAdjacentHTML('beforeend', `${itens.length && p?.segue_rotina ? ` <button class="btn btn-peq r-abono-x" id="r-abonar">${ic('abono')} Abonar este dia</button>` : ''} <button class="btn btn-peq r-abono-x" id="r-aus">${ic('ausencia')} Lançar ausência</button>`);
+      est.querySelector('#r-abonar')?.addEventListener('click', () => aboLancar({ usuarios: [p.id], data: d }, () => rotinaPagina(alvo, modo)));
+      est.querySelector('#r-aus')?.addEventListener('click', () => ausFormulario({ lancar: true, preset: { usuario_id: p.id, colaborador_id: p.bh_colaborador_id || null, data: d }, aoSalvar: () => rotinaPagina(alvo, modo) }));
+      return;
+    }
     if (!ehMinha() || !App.eu.segue_rotina || !itens.length || d < addDias(hoje, -7) || typeof aboPedir !== 'function') return;
     const { data } = await sb.from('rotina_abonos').select('id,status').eq('usuario_id', App.eu.id).eq('data', d).in('status', ['pendente', 'aprovado']);
     if (stRot.data !== d) return;
     const ab = data?.[0];
     est.querySelectorAll('.r-abono-x').forEach((x) => x.remove());
     est.insertAdjacentHTML('beforeend', ab
-      ? ` <a class="chip r-abono-x ${ab.status === 'aprovado' ? '' : 'ouro'}" href="#/${veOutros() ? 'meus-abonos' : 'abonos'}">${ic('abono')}${ab.status === 'aprovado' ? 'Dia abonado' : 'Abono aguardando'}</a>`
+      ? ` <a class="chip r-abono-x ${ab.status === 'aprovado' ? '' : 'ouro'}" href="#/pedidos?abonos">${ic('abono')}${ab.status === 'aprovado' ? 'Dia abonado' : 'Abono aguardando'}</a>`
       : ` <button class="btn btn-peq r-abono-x" id="r-abono" title="Para motivo de trabalho. Atestado e afastamentos vão em Ausências.">${ic('abono')} Pedir abono deste dia</button>`);
-    est.querySelector('#r-abono')?.addEventListener('click', () => aboPedir(d, () => Paginas.rotina(alvo)));
+    est.querySelector('#r-abono')?.addEventListener('click', () => aboPedir(d, () => rotinaPagina(alvo, modo)));
   }
 
   async function motivoSemAtividades() {

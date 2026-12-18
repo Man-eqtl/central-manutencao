@@ -565,3 +565,18 @@ a.btn { text-decoration: none; }
   .tab-aus td:last-child { margin-top: 8px; }
   .tab-aus td:last-child:empty { display: none; }
 }
+
+/* ---------- Telas com abas (Para aprovar, Meus pedidos, Desempenho, Auditoria) ---------- */
+.hub-abas { margin-bottom: 14px; }
+.aba-corpo .pagina-cab h1 { display: none; }
+.aba-corpo .pagina-cab { margin-bottom: 12px; }
+.aba-corpo .pagina-cab p { font-size: 13px; margin-top: 0; }
+.ped-esc { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.ped-esc button { display: flex; gap: 12px; align-items: flex-start; text-align: left; background: var(--surface); border: 1px solid var(--border, #DCE3EA); border-radius: 12px; padding: 14px; cursor: pointer; font: inherit; color: var(--ink); transition: border-color .15s, transform .15s; }
+.ped-esc button:hover { border-color: var(--gold); transform: translateY(-1px); }
+.ped-esc svg { width: 22px; height: 22px; flex: none; stroke: var(--gold-dark); margin-top: 2px; }
+.ped-esc b { display: block; font-size: 14px; line-height: 1.35; }
+.ped-esc span { display: block; font-size: 12px; color: var(--ink-3, #6B7C8F); margin-top: 4px; }
+.la-lista { max-height: 260px; overflow: auto; border: 1px solid var(--border, #DCE3EA); border-radius: 8px; padding: 6px 10px; }
+.la-g { font-size: 11px; font-weight: 700; color: var(--ink-3, #6B7C8F); text-transform: uppercase; letter-spacing: .04em; margin: 8px 0 2px; }
+.la-p { display: flex; gap: 8px; align-items: center; padding: 4px 0; font-size: 14px; cursor: pointer; }

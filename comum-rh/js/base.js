@@ -26,6 +26,7 @@ const IC = {
   relatorio: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   evid: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   auditoria: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  enviar: '<path d="M10 14 21 3M21 3l-6.5 18a.55.55 0 0 1-1 0L10 14l-7-3.5a.55.55 0 0 1 0-1z"/>',
   abono: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M9 15.5l2 2 4-4"/>',
   ausencia: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18M10 15l4 4M14 15l-4 4"/>',
   admin: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -357,12 +358,13 @@ async function contarPedidosFolga() {
 }
 async function atualizarBadges() {
   try {
-    const [c, f, a] = await Promise.all([veOutros() ? contarCorrecoes() : 0, contarPedidosFolga(),
-      typeof contarAusenciasPendentes === 'function' ? contarAusenciasPendentes() : 0]);
-    marcarBadge('badge-correcoes', c, `${c} correção(ões) esperando a sua decisão`);
-    marcarBadge('badge-aprovacoes', f, `${f} pedido(s) de folga aguardando`);
-    marcarBadge('badge-ausencias', a, `${a} ausência(s) esperando a sua aprovação`);
-    if (typeof contarAbonosPendentes === 'function') { const n = await contarAbonosPendentes(); marcarBadge('badge-abonos', n, `${n} abono(s) esperando a sua aprovação`); }
+    const conta = (fn) => (typeof fn === 'function' ? fn() : Promise.resolve(0));
+    const lista = temRotina()
+      ? [veOutros() ? contarCorrecoes() : 0, conta(typeof contarAusenciasPendentes === 'function' && contarAusenciasPendentes), conta(typeof contarAbonosPendentes === 'function' && contarAbonosPendentes)]
+      : [contarPedidosFolga(), conta(typeof contarAusenciasPendentes === 'function' && contarAusenciasPendentes)];
+    const ns = await Promise.all(lista);
+    const total = ns.reduce((t, n) => t + (n || 0), 0);
+    marcarBadge('badge-aprovar', total, `${total} pedido(s) esperando a sua decisão`);
   } catch (e) { console.warn(e); }
 }
 
@@ -704,46 +706,41 @@ function itensMenu() {
   const eu = App.eu; const itens = [];
   itens.push({ href: centralURL(), rot: 'Central de Manutenção', ic: 'seta_esq', mesmaAba: true });
   itens.push({ rota: 'inicio', rot: 'Início', ic: 'casa' });
-  // cada sistema em três blocos: o que eu preencho, a gestão da equipe e a administração
+  // cada sistema em blocos: o que eu preencho, o que espera a minha aprovação, o acompanhamento da equipe e a administração
   if (temRotina()) {
     const meu = !!eu.segue_rotina; const equipe = veOutros();
     if (meu) {
       itens.push({ sep: 'Minha rotina', grupo: 'rot-meu' });
-      itens.push({ rota: 'rotina', rot: 'Minha Rotina', ic: 'rotina' });
-      if (!equipe) {
-        itens.push({ rota: 'dashboard', rot: 'Meu desempenho', ic: 'dash' });
-        itens.push({ rota: 'relatorios', rot: 'Relatórios', ic: 'relatorio' });
-        itens.push({ rota: 'evidencias', rot: 'Evidências', ic: 'evid' });
-      }
-      itens.push({ rota: equipe ? 'minhas-ausencias' : 'ausencias', rot: 'Minhas ausências', ic: 'ausencia' });
-      itens.push({ rota: equipe ? 'meus-abonos' : 'abonos', rot: 'Meus abonos', ic: 'abono' });
+      itens.push({ rota: 'rotina', rot: 'Rotina de hoje', ic: 'rotina' });
+      if (!equipe) itens.push({ rota: 'desempenho', rot: 'Meu desempenho', ic: 'dash' });
+      itens.push({ rota: 'pedidos', rot: 'Meus pedidos', ic: 'enviar' });
     }
     if (equipe) {
-      itens.push({ sep: 'Gestão da rotina', grupo: 'rotina' });
-      if (!meu) itens.push({ rota: 'rotina', rot: 'Rotina da equipe', ic: 'rotina' });
-      itens.push({ rota: 'dashboard', rot: 'Dashboard', ic: 'dash' });
-      itens.push({ rota: 'relatorios', rot: 'Relatórios', ic: 'relatorio' });
-      itens.push({ rota: 'evidencias', rot: 'Evidências', ic: 'evid' });
-      itens.push({ rota: 'auditoria', rot: 'Auditoria', ic: 'auditoria', badge: 'badge-correcoes' });
-      itens.push({ rota: 'ausencias', rot: 'Ausências da equipe', ic: 'ausencia', badge: 'badge-ausencias' });
-      itens.push({ rota: 'abonos', rot: 'Abonos da equipe', ic: 'abono', badge: 'badge-abonos' });
+      itens.push({ sep: 'Aprovações', grupo: 'aprov' });
+      itens.push({ rota: 'aprovar', rot: 'Para aprovar', ic: 'check', badge: 'badge-aprovar' });
+      itens.push({ sep: 'Acompanhamento', grupo: 'rotina' });
+      itens.push({ rota: 'equipe', rot: 'Rotina da equipe', ic: 'usuarios' });
+      itens.push({ rota: 'desempenho', rot: 'Desempenho', ic: 'dash' });
+      itens.push({ rota: 'auditar', rot: 'Auditoria', ic: 'auditoria' });
     }
     if (ehAdmin()) {
       itens.push({ sep: 'Administração', grupo: 'adm' });
-      itens.push({ rota: 'admin', rot: 'Configurar a Rotina', ic: 'admin' });
+      itens.push({ rota: 'admin', rot: 'Configurar a rotina', ic: 'admin' });
     }
   }
   if (temBH()) {
     if (bhTemCadastro()) {
       itens.push({ sep: 'Meu Banco de Horas', grupo: 'bh-meu' });
       itens.push({ rota: 'bh-minhas', rot: 'Minhas horas', ic: 'relogio' });
-      if (!temRotina()) itens.push({ rota: bhColaborador() ? 'ausencias' : 'minhas-ausencias', rot: 'Minhas ausências', ic: 'ausencia' });
+      if (!temRotina()) itens.push({ rota: 'minhas-ausencias', rot: 'Minhas ausências', ic: 'ausencia' });
     }
     if (!bhColaborador()) {
-      itens.push({ sep: 'Gestão do Banco de Horas', grupo: 'bh' });
+      if (bhDecide()) {
+        itens.push({ sep: 'Aprovações', grupo: 'aprov' });
+        itens.push({ rota: 'aprovar', rot: 'Para aprovar', ic: 'check', badge: 'badge-aprovar' });
+      }
+      itens.push({ sep: 'Acompanhamento', grupo: 'bh' });
       itens.push({ rota: 'bh', rot: 'Painel do BH', ic: 'dash' });
-      if (bhDecide()) itens.push({ rota: 'bh-aprovacoes', rot: 'Aprovações de folga', ic: 'check', badge: 'badge-aprovacoes' });
-      if (!temRotina()) itens.push({ rota: 'ausencias', rot: bhTemCadastro() ? 'Ausências da equipe' : 'Ausências', ic: 'ausencia', badge: 'badge-ausencias' });
     }
     if (ehPortalAdmin()) {
       itens.push({ sep: 'Administração', grupo: 'adm' });
@@ -818,8 +815,21 @@ async function rotear() {
   if (!App.pessoa) return;
   const permitidas = itensMenu().filter((i) => i.rota).map((i) => i.rota);
   let rota = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'inicio';
-  if (rota === 'registros' && permitidas.includes('relatorios')) { location.replace('#/relatorios?detalhado'); return; }
-  if (!permitidas.includes(rota)) rota = 'inicio';
+  if (!permitidas.includes(rota)) {
+    const tem = (r) => permitidas.includes(r);
+    const q = location.hash.split('?')[1];
+    const ALIAS = {
+      rotina: 'equipe', dashboard: 'desempenho?dashboard', relatorios: 'desempenho?relatorios', registros: 'desempenho?relatorios',
+      evidencias: tem('auditar') ? 'auditar?evidencias' : 'desempenho?evidencias',
+      auditoria: q === 'correcoes' ? 'aprovar?correcoes' : 'auditar?auditoria',
+      abonos: tem('aprovar') && temRotina() ? 'aprovar?abonos' : 'pedidos?abonos', 'meus-abonos': 'pedidos?abonos',
+      ausencias: tem('aprovar') ? 'aprovar?ausencias' : tem('pedidos') ? 'pedidos?ausencias' : 'minhas-ausencias',
+      'minhas-ausencias': 'pedidos?ausencias', 'bh-aprovacoes': 'aprovar?folgas',
+    };
+    const destino = ALIAS[rota];
+    if (destino && tem(destino.split('?')[0])) { location.replace('#/' + destino); return; }
+    rota = 'inicio';
+  }
   document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('ativo', a.dataset.rota === rota));
   // a seção da página aberta fica aberta
   const ativo = document.querySelector('.nav a.ativo'); const grupo = ativo?.closest('.nav-grupo');

@@ -977,14 +977,12 @@ Paginas['bh-aprovacoes'] = async (alvo) => {
   };
   alvo.innerHTML = `
     <div class="pagina-cab"><div><h1>Aprovações</h1><p>Pedidos de folga dos colaboradores. Uma aprovação basta: do executivo do escopo ou do gerente.</p></div></div>
-    <div id="ap-aus"></div>
     <div class="abas"><button data-aba="pendentes" class="${stApr.aba === 'pendentes' ? 'ativo' : ''}">${ic('relogio')} Aguardando${pend.length ? ` <b class="nav-badge">${pend.length}</b>` : ''}</button>
       <button data-aba="historico" class="${stApr.aba === 'historico' ? 'ativo' : ''}">${ic('historico')} Últimos 30 dias</button></div>
     <div id="ap-corpo"></div>`;
   alvo.querySelectorAll('.abas button').forEach((b) => b.onclick = () => { stApr.aba = b.dataset.aba; Paginas['bh-aprovacoes'](alvo); });
   const corpo = alvo.querySelector('#ap-corpo');
   const recarregar = () => Paginas['bh-aprovacoes'](alvo);
-  contarAusenciasPendentes().then((n) => { const el = alvo.querySelector('#ap-aus'); if (el && n) el.innerHTML = `<a class="alerta info" href="#/ausencias" style="margin:0 0 14px;text-decoration:none">${ic('ausencia')}<div><b>${n} ausência(s)</b> (atestado, treinamento...) esperando a sua aprovação. Abrir Ausências →</div></a>`; });
   if (stApr.aba === 'pendentes') {
     corpo.innerHTML = pend.length ? `<div class="tabela-wrap"><table class="tabela"><thead><tr><th>Data da folga</th><th>Colaborador</th><th>Tipo</th><th class="r">Horas</th><th class="r">Saldo hoje</th><th class="r">Saldo depois</th><th>Equipe no dia</th><th>Pedido</th><th></th></tr></thead><tbody>
       ${pend.map((f) => { const p = pessoa(f.colaborador_id); const o = ocupacao(f); const atrasado = f.data < hoje; return `<tr>

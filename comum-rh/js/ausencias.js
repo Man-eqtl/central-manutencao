@@ -61,7 +61,7 @@ function ausDepois() {
 }
 
 /* ---------- formulário (pedir ou lançar) ---------- */
-async function ausFormulario({ lancar, aoSalvar }) {
+async function ausFormulario({ lancar, aoSalvar, preset = null }) {
   let pessoas = [];
   if (lancar) {
     const { data, error } = await sb.rpc('aus_pessoas_gerir');
@@ -94,6 +94,12 @@ async function ausFormulario({ lancar, aoSalvar }) {
   });
   const rotAnexo = () => { m.querySelector('#au-anexo-rot').innerHTML = m.querySelector('#au-mot').value === 'Atestado' ? 'Anexo do atestado <b style="color:#A9332C">(obrigatório)</b>' : 'Anexo (opcional)'; };
   m.querySelector('#au-mot').onchange = rotAnexo; rotAnexo();
+  // vindo da rotina da equipe: pessoa e dia já escolhidos
+  if (preset) {
+    const i = pessoas.findIndex((p) => (preset.usuario_id && p.usuario_id === preset.usuario_id) || (preset.colaborador_id && p.colaborador_id === preset.colaborador_id));
+    if (i >= 0) m.querySelector('#au-pessoa').value = String(i);
+    if (preset.data) { m.querySelector('#au-de').value = preset.data; m.querySelector('#au-ate').value = preset.data; }
+  }
   const pegar = (inp) => { arquivo = inp.files[0] || null; m.querySelector('#au-arq-nome').textContent = arquivo ? arquivo.name : ''; };
   m.querySelector('#au-arq').onchange = (e) => pegar(e.target);
   m.querySelector('#au-cam').onchange = (e) => pegar(e.target);

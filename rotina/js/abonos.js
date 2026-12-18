@@ -34,7 +34,7 @@ function aboPedir(dataIni, aoSalvar) {
   const m = abrirModal({
     titulo: 'Pedir abono de um dia',
     corpo: `<div class="small muted" style="margin-bottom:12px">Para um dia que <b>não deu para cumprir a rotina</b> por um motivo de trabalho. Aprovado pelo seu gestor, o dia não conta na sua aderência.</div>
-      <div class="alerta info" style="margin:0 0 12px">${ic('ausencia')}<div>Atestado, treinamento, férias e folga <b>não</b> são abono: peça em <a href="#/${aboTemEquipe() ? 'minhas-ausencias' : 'ausencias'}">Ausências</a>.</div></div>
+      <div class="alerta info" style="margin:0 0 12px">${ic('ausencia')}<div>Atestado, treinamento, férias e folga <b>não</b> são abono: peça em <a href="#/pedidos?ausencias">Meus pedidos → Ausências</a>.</div></div>
       <div class="linha-campos"><div class="campo"><label>Dia</label><input type="date" class="input" id="ab-data" value="${d0}" max="${h}" min="${addDias(h, -7)}"></div>
         <div class="campo"><label>Motivo</label><select class="input" id="ab-mot">${ABO_MOTIVOS.map((x) => `<option>${x}</option>`).join('')}</select></div></div>
       <div class="campo"><label>O que aconteceu</label><textarea class="input" id="ab-just" rows="3" maxlength="500" placeholder="Ex.: emergência no alimentador X, equipe toda deslocada das 7h às 18h"></textarea></div>
@@ -48,6 +48,46 @@ function aboPedir(dataIni, aoSalvar) {
     const { error } = await sb.rpc('rotina_pedir_abono', { p_data: m.querySelector('#ab-data').value, p_motivo: m.querySelector('#ab-mot').value, p_justificativa: just });
     if (error) { ev.target.disabled = false; return toast(erroMsg(error), 'erro'); }
     fecharModal(); toast('Pedido de abono enviado ao seu gestor.', 'ok'); atualizarBadges(); aoSalvar?.();
+  };
+}
+
+// gestor abona direto (já aprovado), uma ou várias pessoas de uma vez
+async function aboLancar({ usuarios = [], data = null } = {}, aoSalvar) {
+  const { data: pessoas, error } = await sb.rpc('rotina_pessoas_abonar');
+  if (error) return toast(erroMsg(error), 'erro');
+  if (!pessoas?.length) return toast('Não há ninguém da sua equipe com rotina para abonar.', 'erro');
+  const h = hojeSP(); const marcadas = new Set(usuarios);
+  const grupos = {};
+  pessoas.forEach((p) => (grupos[p.base || p.regional || 'Sem base'] ||= []).push(p));
+  const m = abrirModal({
+    titulo: 'Lançar abono',
+    corpo: `<div class="small muted" style="margin-bottom:12px">Lançado por você, o abono já entra aprovado e o dia sai da aderência das pessoas marcadas. Atestado, treinamento, férias e folga não são abono: lance em Ausências.</div>
+      <div class="linha-campos"><div class="campo"><label>Dia</label><input type="date" class="input" id="la-data" value="${data || h}" min="${addDias(h, -30)}" max="${addDias(h, 30)}"></div>
+        <div class="campo"><label>Motivo</label><select class="input" id="la-mot">${ABO_MOTIVOS.map((x) => `<option>${x}</option>`).join('')}</select></div></div>
+      <div class="campo"><label>O que aconteceu</label><textarea class="input" id="la-just" rows="2" maxlength="500" placeholder="Ex.: chuva forte, toda a equipe em atendimento emergencial"></textarea></div>
+      <div class="campo"><label style="display:flex;justify-content:space-between;align-items:center">Pessoas <span><a href="#" id="la-todos">marcar todas</a> · <a href="#" id="la-nenhum">limpar</a></span></label>
+        <div class="la-lista">${Object.entries(grupos).map(([g, l]) => `<div class="la-g">${esc(g)}</div>${l.map((p) => `<label class="la-p"><input type="checkbox" value="${p.id}" ${marcadas.has(p.id) ? 'checked' : ''}> ${esc(p.nome)} <span class="muted">· ${esc(PERFIL_ROT[p.perfil] || p.perfil)}</span></label>`).join('')}`).join('')}</div>
+        <div class="small muted mt-s" id="la-cont"></div></div>`,
+    rodape: `<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="la-ok">Lançar abono</button>`,
+  });
+  const caixas = () => [...m.querySelectorAll('.la-lista input')];
+  const contar = () => { m.querySelector('#la-cont').textContent = `${caixas().filter((c) => c.checked).length} de ${pessoas.length} marcada(s)`; };
+  m.querySelector('.la-lista').onchange = contar; contar();
+  m.querySelector('#la-todos').onclick = (e) => { e.preventDefault(); caixas().forEach((c) => { c.checked = true; }); contar(); };
+  m.querySelector('#la-nenhum').onclick = (e) => { e.preventDefault(); caixas().forEach((c) => { c.checked = false; }); contar(); };
+  m.querySelector('#la-ok').onclick = async (ev) => {
+    const ids = caixas().filter((c) => c.checked).map((c) => c.value);
+    const just = m.querySelector('#la-just').value.trim();
+    if (!ids.length) return toast('Marque pelo menos uma pessoa.', 'erro');
+    if (just.length < 10) return toast('Explique o que aconteceu.', 'erro');
+    ev.target.disabled = true;
+    const r = await sb.rpc('rotina_lancar_abono', { p_usuarios: ids, p_data: m.querySelector('#la-data').value, p_motivo: m.querySelector('#la-mot').value, p_justificativa: just });
+    if (r.error) { ev.target.disabled = false; return toast(erroMsg(r.error), 'erro'); }
+    fecharModal();
+    const { lancados = 0, pulados = [] } = r.data || {};
+    if (pulados.length) abrirModal({ titulo: 'Abono lançado', corpo: `<p>${lancados} pessoa(s) abonada(s).</p><p class="small"><b>Ficaram de fora:</b></p><ul class="small">${pulados.map((x) => `<li>${esc(x.nome)}: ${esc(x.motivo)}</li>`).join('')}</ul>`, rodape: '<button class="btn btn-primario" data-fechar>Ok</button>' });
+    else toast(`Abono lançado para ${lancados} pessoa(s).`, 'ok');
+    atualizarBadges(); aoSalvar?.();
   };
 }
 
@@ -82,7 +122,7 @@ async function aboPagina(alvo, modo) {
   alvo.innerHTML = `<div id="ab-pg">
     <div class="pagina-cab"><div><h1>${equipe ? 'Abonos da equipe' : 'Meus abonos'}</h1>
       <p>${equipe ? 'Pedidos de abono de um dia da rotina. Aprovado, o dia sai da aderência da pessoa.' : 'Peça abono de um dia que não deu para cumprir a rotina por motivo de trabalho. Seu gestor aprova.'} Atestado, treinamento, férias e folga vão em Ausências.</p></div>
-      ${!equipe && aboTemMeu() ? `<button class="btn btn-primario" id="ab-pedir">${ic('mais')} Pedir abono</button>` : ''}</div>
+      ${!equipe && aboTemMeu() ? `<button class="btn btn-primario" id="ab-pedir">${ic('mais')} Pedir abono</button>` : ''}${equipe ? `<button class="btn btn-primario" id="ab-lancar">${ic('mais')} Lançar abono</button>` : ''}</div>
     <div id="ab-pend"></div>
     <div class="card mt"><div class="filtros">
       <div class="campo"><label>Mostrar</label><select class="input" id="ab-f-mostrar"><option value="90">Últimos 90 dias</option><option value="todas">Todos</option></select></div>
@@ -95,6 +135,7 @@ async function aboPagina(alvo, modo) {
   if ($('#ab-f-busca')) $('#ab-f-busca').value = stAbo.busca;
   const recarregar = () => aboPagina(alvo, modo);
   $('#ab-pedir')?.addEventListener('click', () => aboPedir(null, recarregar));
+  $('#ab-lancar')?.addEventListener('click', () => aboLancar({}, recarregar));
   carregando($('#ab-lista'));
   const { data, error } = await sb.rpc('rotina_listar_abonos', { p_de: stAbo.mostrar === '90' ? addDias(hojeSP(), -90) : null });
   if (error) throw error;
