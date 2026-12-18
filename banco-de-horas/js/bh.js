@@ -52,7 +52,7 @@ function carregarXLSX() {
 /* ---------- dados ---------- */
 async function bhCarregar(forcar = false) {
   if (!forcar && BH.dados && Date.now() - BH.quando < 120000) return BH.dados;
-  const [pessoas, folgas, un, fer, par, jor, aus] = await Promise.all([
+  const [pessoas, folgas, un, fer, par, jor, aus, sp] = await Promise.all([
     buscarTudo(() => sb.from('v_colaborador').select('*').order('nome').order('id')),
     buscarTudo(() => sb.from('folga').select('id,colaborador_id,data,modalidade,horas_previstas,horas_realizadas,status,justificativa,versao,origem,pedido_em,decidido_em,decisao_motivo,cancelado_por,cancelado_em').order('data').order('id')),
     sb.from('unidade').select('id,nome,tipo,pai_id,responsavel').order('id'),
@@ -60,7 +60,11 @@ async function bhCarregar(forcar = false) {
     sb.from('parametro').select('chave,unidade_id,valor'),
     sb.from('jornada').select('*'),
     sb.from('rh_ausencia').select('id,colaborador_id,data_inicio,data_fim,motivo,status').in('status', ['pendente', 'aprovada']).not('colaborador_id', 'is', null),
+    sb.from('colaborador').select('id,sem_ponto_motivo').eq('sem_ponto', true),
   ]);
+  // quem não bate ponto (gerente, executivo, líder...) fica fora do painel
+  if (sp.error) console.warn('Marcação de ponto indisponível:', sp.error.message);
+  const semPonto = new Map((sp.data || []).map((x) => [x.id, x.sem_ponto_motivo || 'Não bate ponto']));
   for (const r of [un, fer, par, jor]) if (r.error) throw r.error;
   // ausências (atestado, treinamento...): um item por dia, só de quem tem cadastro no BH
   if (aus.error) console.warn('Ausências indisponíveis:', aus.error.message);
@@ -76,7 +80,8 @@ async function bhCarregar(forcar = false) {
   const limites = {};
   parametros.filter((p) => p.chave === 'concentracao_max_pessoas').forEach((p) => { const n = nomeUn.get(p.unidade_id); if (n) limites[n] = p.valor; });
   BH.dados = {
-    pessoas: pessoas.filter((p) => p.ativo !== false), todas: pessoas, folgas, unidades,
+    pessoas: pessoas.filter((p) => p.ativo !== false && !semPonto.has(p.id)), todas: pessoas, folgas, unidades,
+    semPonto: pessoas.filter((p) => p.ativo !== false && semPonto.has(p.id)).map((p) => ({ ...p, motivoPonto: semPonto.get(p.id) })),
     feriados: fer.data, jornadas: jor.data.map((j) => ({ ...j, horas_dia: Number(j.horas_dia), horas_meio_periodo: Number(j.horas_meio_periodo) })),
     elevado, limites, nomeUn, ausDias,
   };
@@ -206,11 +211,12 @@ Paginas.bh = async (alvo) => {
     const nNeg = P.filter((p) => p.saldo_atual < 0).length;
     if (nNeg) pontos.push(`<b>${nNeg}</b> já estão com saldo negativo`);
     if (C.aConfirmar.length) pontos.push(`<b>${C.aConfirmar.length}</b> folgas com data passada aguardando confirmação de realização`);
-    if (C.pedidos.length) pontos.push(`<b>${C.pedidos.length}</b> pedido(s) de folga aguardando aprovação${bhDecide() ? ' (veja em Aprovações)' : ''}`);
+    if (C.pedidos.length) pontos.push(`<b>${C.pedidos.length}</b> pedido(s) de folga aguardando aprovação${bhDecide() ? ' (veja em Para aprovar)' : ''}`);
     const nConc = Object.keys(C.conc).length;
     if (nConc) pontos.push(`<b>${nConc}</b> dia(s) com concentração de folgas acima do limite: ${Object.keys(C.conc).sort().map((d) => `${rotDia(d)} (${C.conc[d].join('; ')})`).map(esc).join(' · ')}`);
     const nJor = P.filter((p) => !p.jornada_confirmada).length;
     if (nJor) pontos.push(`<b>${nJor}</b> jornadas ainda a confirmar`);
+    if (D.semPonto?.length) pontos.push(`<b>${D.semPonto.length}</b> pessoa(s) que não batem ponto estão fora do painel · <a href="#" id="bh-semponto">ver quem</a>`);
     const abas = [['pessoas', 'Pessoas'], ['confirmar', `A confirmar${C.aConfirmar.length ? ` <b class="nav-badge">${C.aConfirmar.length}</b>` : ''}`], ['dias', 'Folgas por dia'], ['escala', 'Escala'], ['bases', 'Por base']];
     corpo.innerHTML = `
       <div class="kpis">
@@ -225,6 +231,7 @@ Paginas.bh = async (alvo) => {
       <div class="abas mt">${abas.map(([k, r]) => `<button data-aba="${k}" class="${stBH.aba === k ? 'ativo' : ''}">${r}</button>`).join('')}</div>
       <div id="bh-aba"></div>`;
     corpo.querySelectorAll('.abas button').forEach((b) => b.onclick = () => { stBH.aba = b.dataset.aba; desenhar(); });
+    corpo.querySelector('#bh-semponto')?.addEventListener('click', (e) => { e.preventDefault(); bhListaSemPonto(D, async () => { bhInvalidar(); const D2 = await bhCarregar(); Object.assign(D, D2); desenhar(); }); });
     const aba = corpo.querySelector('#bh-aba');
     ({ pessoas: bhAbaPessoas, confirmar: bhAbaConfirmar, dias: bhAbaDias, escala: bhAbaEscala, bases: bhAbaBases })[stBH.aba](aba, D, C, { N, Z, S, recarregar: async () => { bhInvalidar(); const D2 = await bhCarregar(); Object.assign(D, D2); desenhar(); } });
   };
@@ -435,7 +442,7 @@ async function bhFicha(id, recarregar) {
   const situacao = (f) => (BH_APROVADAS.includes(f.status) && f.data < hoje ? '<span class="selo s-em_andamento">A confirmar</span>' : `<span class="selo ${BH_INATIVA.includes(f.status) ? 's-na' : f.status === 'pendente' ? 's-em_andamento' : ['realizada', 'parcial'].includes(f.status) ? 's-concluido' : 's-pendente'}">${BH_STATUS[f.status]}</span>`);
   const m = abrirModal({
     titulo: esc(nomeBonito(p.nome)), largo: true,
-    corpo: `<div class="small muted" style="margin-top:-6px">Matrícula ${esc(p.matricula)} · ${esc(p.unidade === p.regional ? p.unidade : `${p.unidade} · ${p.regional}`)} · executivo ${esc(p.executivo || '—')} · jornada ${fmtN(p.jornada_horas)}${p.jornada_confirmada ? '' : ' (a confirmar)'}${bhEhAdmin() ? ` · <a href="#" id="fx-jor">${ic('editar', 'style="width:13px;height:13px;vertical-align:-2px"')} alterar jornada</a>` : ''}</div>
+    corpo: `<div class="small muted" style="margin-top:-6px">Matrícula ${esc(p.matricula)} · ${esc(p.unidade === p.regional ? p.unidade : `${p.unidade} · ${p.regional}`)} · executivo ${esc(p.executivo || '—')} · jornada ${fmtN(p.jornada_horas)}${p.jornada_confirmada ? '' : ' (a confirmar)'}${bhEhAdmin() ? ` · <a href="#" id="fx-jor">${ic('editar', 'style="width:13px;height:13px;vertical-align:-2px"')} alterar jornada</a> · <a href="#" id="fx-ponto">não bate ponto</a>` : ''}</div>
       <div class="kpis mt" style="grid-template-columns:repeat(4,minmax(0,1fr))">
         <div class="kpi" style="--kpi-cor:#2F6F9F"><div class="kpi-rot">Saldo atual</div><div class="kpi-val ${clsSaldo(p.saldo_atual)}">${fmtH(p.saldo_atual, 1)}</div></div>
         <div class="kpi" style="--kpi-cor:#1A4468"><div class="kpi-rot">Folgas no período</div><div class="kpi-val">${fmtH(p.prog, 1)}</div></div>
@@ -453,11 +460,41 @@ async function bhFicha(id, recarregar) {
   const achar = (fid) => fol.find((f) => f.id === Number(fid));
   m.querySelector('#fx-nova')?.addEventListener('click', () => bhModalFolga(p, D, depois));
   m.querySelector('#fx-jor')?.addEventListener('click', (e) => { e.preventDefault(); bhModalJornada(p, D, depois); });
+  m.querySelector('#fx-ponto')?.addEventListener('click', (e) => { e.preventDefault(); bhModalSemPonto(p, true, async () => { fecharModal(); await depois?.(); }); });
   m.querySelectorAll('[data-conf]').forEach((b) => b.onclick = () => bhModalRealizacao(achar(b.dataset.conf), depois));
   m.querySelectorAll('[data-repr]').forEach((b) => b.onclick = () => bhModalReprogramar(achar(b.dataset.repr), depois));
   m.querySelectorAll('[data-canc]').forEach((b) => b.onclick = () => bhModalCancelar(achar(b.dataset.canc), depois));
   m.querySelectorAll('[data-aprov]').forEach((b) => b.onclick = () => bhDecidir(achar(b.dataset.aprov), true, depois));
   m.querySelectorAll('[data-recus]').forEach((b) => b.onclick = () => bhDecidir(achar(b.dataset.recus), false, depois));
+}
+
+/* ---------- não bate ponto (só o administrador) ---------- */
+const BH_SEM_PONTO = ['Gerente', 'Gerente executivo', 'Executivo', 'Líder', 'Outro cargo sem ponto'];
+function bhModalSemPonto(p, marcar, depois) {
+  const m = abrirModal({
+    titulo: marcar ? `Não bate ponto · ${esc(nomeBonito(p.nome))}` : `Voltar a mostrar · ${esc(nomeBonito(p.nome))}`,
+    corpo: marcar
+      ? `<div class="small muted" style="margin-bottom:12px">A pessoa sai do painel, da escala, das listas e da tela inicial, e a importação do ponto passa a ignorar a linha dela. O histórico fica guardado e dá para desfazer em Painel do BH → pontos de atenção.</div>
+        <div class="campo"><label>Por quê</label><select class="input" id="sp-mot">${BH_SEM_PONTO.map((x) => `<option>${x}</option>`).join('')}</select></div>`
+      : `<p>${esc(nomeBonito(p.nome))} volta a aparecer no painel e a ter o saldo atualizado na próxima importação do ponto.</p>`,
+    rodape: `<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="sp-ok">${marcar ? 'Tirar do painel' : 'Voltar a mostrar'}</button>`,
+  });
+  m.querySelector('#sp-ok').onclick = async (ev) => {
+    ev.target.disabled = true;
+    const { data, error } = await sb.from('colaborador').update({ sem_ponto: marcar, sem_ponto_motivo: marcar ? m.querySelector('#sp-mot').value : null }).eq('id', p.id).select('id');
+    if (error || !data?.length) { ev.target.disabled = false; return toast(error ? erroMsg(error) : 'Só o administrador do Banco de Horas faz essa marcação.', 'erro'); }
+    fecharModal(); bhInvalidar(); toast(marcar ? 'Pessoa tirada do painel.' : 'Pessoa de volta ao painel.', 'ok'); await depois?.();
+  };
+}
+function bhListaSemPonto(D, depois) {
+  const m = abrirModal({
+    titulo: 'Fora do painel: não batem ponto',
+    corpo: `<div class="small muted" style="margin-bottom:10px">Essas pessoas não aparecem no painel, nas listas nem na tela inicial, e a importação do ponto ignora a linha delas.</div>
+      <div class="tabela-wrap"><table class="tabela"><thead><tr><th>Pessoa</th><th>Base</th><th>Motivo</th>${bhEhAdmin() ? '<th></th>' : ''}</tr></thead><tbody>
+      ${D.semPonto.map((p) => `<tr><td><b>${esc(nomeBonito(p.nome))}</b><div class="small muted">Matrícula ${esc(p.matricula)}</div></td><td>${esc(p.unidade)}</td><td>${esc(p.motivoPonto)}</td>${bhEhAdmin() ? `<td class="r"><button class="btn btn-peq" data-volta="${p.id}">Voltar a mostrar</button></td>` : ''}</tr>`).join('')}</tbody></table></div>`,
+    rodape: '<button class="btn" data-fechar>Fechar</button>',
+  });
+  m.querySelectorAll('[data-volta]').forEach((b) => { b.onclick = () => bhModalSemPonto(D.semPonto.find((x) => x.id === Number(b.dataset.volta)), false, depois); });
 }
 
 /* ---------- jornada da pessoa (só o administrador) ---------- */
@@ -673,7 +710,7 @@ async function imAnalisar(alvo) {
   const D = await bhCarregar(true);
   const [cod, colabs] = await Promise.all([
     sb.from('unidade_codigo').select('tipo,codigo,unidade_id'),
-    buscarTudo(() => sb.from('colaborador').select('id,matricula,nome,unidade_id,ativo,jornada_id').order('id')),
+    buscarTudo(() => sb.from('colaborador').select('id,matricula,nome,unidade_id,ativo,jornada_id,sem_ponto').order('id')),
   ]);
   if (cod.error) throw cod.error;
   const porCod = new Map(cod.data.map((c) => [`${c.tipo}|${c.codigo}`, c.unidade_id]));
@@ -692,17 +729,19 @@ async function imAnalisar(alvo) {
     if (c && dentro(c.unidade_id, cc)) return c.unidade_id;
     return cc;
   };
+  let semPontoN = 0;
   lida.registros.forEach((r) => {
     const c = porMat.get(r.matricula);
+    if (c?.sem_ponto) { semPontoN++; return; }   // não bate ponto: a linha do RH é ignorada
     const un = resolver(r, c);
     if (un == null && !c) { const k = r.ccusto || '(sem CCusto)'; const x = (fora[k] ||= { ccusto: k, n: 0, exemplos: [], cidades: new Set() }); x.n++; if (x.exemplos.length < 3) x.exemplos.push(nomeBonito(r.nome)); if (r.cidade) x.cidades.add(r.cidade); return; }
     const unidade = un ?? c.unidade_id;
     da.push({ ...r, unidade_id: unidade, colab: c || null, semCodigo: un == null, anterior: c ? saldoSist.get(c.id) ?? null : null, transf: !!(c && un != null && un !== c.unidade_id) });
   });
   const noArquivo = new Set(da.map((r) => r.matricula));
-  const ausentes = colabs.filter((c) => c.ativo && !noArquivo.has(normMat(c.matricula)));
+  const ausentes = colabs.filter((c) => c.ativo && !c.sem_ponto && !noArquivo.has(normMat(c.matricula)));
   const novos = da.filter((r) => !r.colab); const transf = da.filter((r) => r.transf);
-  stImp.analise = { da, novos, transf, ausentes, fora: Object.values(fora).sort((a, b) => b.n - a.n) };
+  stImp.analise = { da, novos, transf, ausentes, semPontoN, fora: Object.values(fora).sort((a, b) => b.n - a.n) };
   const nomeUn = (id) => D.nomeUn.get(id) || '?';
   const unidadesOpc = D.unidades.filter((u) => u.tipo !== 'gerencia');
   const jornadas = D.jornadas;
@@ -728,6 +767,7 @@ async function imAnalisar(alvo) {
         <td class="r num">${d == null ? '' : `<span class="${clsSaldo(d)}">${sg(d)}</span>`}</td>
         <td>${!r.colab ? '<span class="selo s-concluido">novo</span>' : r.transf ? '<span class="selo s-em_andamento">mudou de base</span>' : r.semCodigo ? `<span class="selo s-pendente" title="CCusto ${esc(r.ccusto)} · Local ${esc(r.local)} sem ligação a uma unidade. A pessoa continua na base atual.">código novo</span>` : ''}</td></tr>`; }).join('')}
       </tbody></table></div>
+      ${stImp.analise.semPontoN ? `<div class="small muted mt"><b>${stImp.analise.semPontoN}</b> linha(s) de quem não bate ponto foram ignoradas (marcadas na ficha da pessoa).</div>` : ''}
       ${ausentes.length ? `<details class="mt"><summary class="small" style="cursor:pointer"><b>${ausentes.length}</b> pessoa(s) do sistema não vieram neste arquivo (desligadas, afastadas ou transferidas?)</summary><div class="small muted mt-s">${ausentes.map((c) => esc(nomeBonito(c.nome))).join(', ')}. O saldo delas não muda. Se saíram da gerência, desative o cadastro depois.</div></details>` : ''}
     </div>
     ${stImp.analise.fora.length ? `<div class="card mt"><div class="card-tit">Fora das bases cadastradas · ${stImp.analise.fora.reduce((s, x) => s + x.n, 0)} pessoas</div>

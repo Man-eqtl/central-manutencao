@@ -49,10 +49,8 @@ Paginas.inicio = async (alvo) => {
       secoes.push({ chave: 'rot', cor: COR_ROT, icone: 'rotina', titulo: 'Minha rotina', sub: 'O que você preenche e pede', cs });
     }
     if (equipe) {
-      secoes.push({ chave: 'aprov', cor: COR_ROT, icone: 'check', titulo: 'Aprovações', sub: 'O que espera a sua decisão', cs: [
+      secoes.push({ chave: 'rot-g', cor: COR_ADM, icone: 'dash', titulo: 'Acompanhamento', sub: 'Aprovações e como a equipe está indo', cs: [
         { href: '#/aprovar', icone: 'check', titulo: 'Para aprovar', desc: 'Abonos, ausências e correções da equipe. Daqui também se lança abono e ausência.', id: 'aprov' },
-      ] });
-      secoes.push({ chave: 'rot-g', cor: COR_ADM, icone: 'dash', titulo: 'Acompanhamento', sub: 'Como a equipe está indo', cs: [
         { href: '#/equipe', icone: 'usuarios', titulo: 'Rotina da equipe', desc: 'O dia de cada pessoa, com atalho para lançar ausência ou abono', id: 'rot-eq' },
         { href: '#/desempenho', icone: 'dash', titulo: 'Desempenho', desc: 'Dashboard e relatórios', id: 'rot-mes' },
         { href: '#/auditar', icone: 'auditoria', titulo: 'Auditoria', desc: 'Conferir as evidências e rejeitar o que não estiver ok', id: 'rot-aud' },
@@ -72,10 +70,8 @@ Paginas.inicio = async (alvo) => {
       secoes.push({ chave: 'bh-meu', cor: COR_BH, icone: 'relogio', titulo: 'Meu Banco de Horas', sub: 'Suas horas, suas folgas e seus pedidos', cs: meu });
     }
     if (!bhColaborador()) {
-      if (bhDecide()) secoes.push({ chave: 'aprov', cor: COR_BH, icone: 'check', titulo: 'Aprovações', sub: 'O que espera a sua decisão', cs: [
-        { href: '#/aprovar', icone: 'check', titulo: 'Para aprovar', desc: 'Pedidos de folga e de ausência da equipe. Daqui também se lança ausência.', id: 'aprov' },
-      ] });
-      secoes.push({ chave: 'bh', cor: COR_ADM, icone: 'dash', titulo: 'Acompanhamento', sub: 'Saldos, folgas e escala da equipe', cs: [
+      secoes.push({ chave: 'bh', cor: COR_ADM, icone: 'dash', titulo: 'Acompanhamento', sub: 'Aprovações, saldos, folgas e escala da equipe', cs: [
+        ...(bhDecide() ? [{ href: '#/aprovar', icone: 'check', titulo: 'Para aprovar', desc: 'Pedidos de folga e de ausência da equipe. Daqui também se lança ausência.', id: 'aprov' }] : []),
         { href: '#/bh', icone: 'dash', titulo: 'Painel do Banco de Horas', desc: 'Saldos, folgas por dia, escala e pontos de atenção. Clique na pessoa para mexer nas folgas dela.', id: 'bh-painel' },
         { href: '#/bh?confirmar', icone: 'check', titulo: 'Folgas a confirmar', desc: 'Folgas com data passada: realizada, parcial ou não aconteceu', id: 'bh-confirmar' },
       ] });
@@ -157,10 +153,13 @@ Paginas.inicio = async (alvo) => {
   }
   // saldo elevado: quem continua com muitas horas mesmo depois das folgas já programadas
   if (temBH() && !bhColaborador()) tarefas.push(Promise.all([
-    sb.from('v_colaborador').select('saldo_projetado,folgas_pendentes').eq('ativo', true),
+    sb.from('v_colaborador').select('id,saldo_projetado,folgas_pendentes').eq('ativo', true),
     sb.from('parametro').select('unidade_id,valor').eq('chave', 'saldo_elevado'),
-  ]).then(([{ data }, par]) => {
-    if (!data) return;
+    sb.from('colaborador').select('id').eq('sem_ponto', true),
+  ]).then(([{ data: todos }, par, sp]) => {
+    if (!todos) return;
+    const fora = new Set((sp.data || []).map((x) => x.id));
+    const data = todos.filter((x) => !fora.has(x.id));
     const lim = Number((par.data || []).find((x) => x.unidade_id == null)?.valor ?? 20);
     bhInfo = { pessoas: data.length, elevado: data.filter((x) => Number(x.saldo_projetado) >= lim).length, pendentes: data.reduce((s, x) => s + (x.folgas_pendentes || 0), 0) };
     stat('bh', 'bh-painel', `${bhInfo.pessoas} pessoas · ${bhInfo.elevado} com saldo elevado`);

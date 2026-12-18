@@ -716,9 +716,8 @@ function itensMenu() {
       itens.push({ rota: 'pedidos', rot: 'Meus pedidos', ic: 'enviar' });
     }
     if (equipe) {
-      itens.push({ sep: 'Aprovações', grupo: 'aprov' });
-      itens.push({ rota: 'aprovar', rot: 'Para aprovar', ic: 'check', badge: 'badge-aprovar' });
       itens.push({ sep: 'Acompanhamento', grupo: 'rotina' });
+      itens.push({ rota: 'aprovar', rot: 'Para aprovar', ic: 'check', badge: 'badge-aprovar' });
       itens.push({ rota: 'equipe', rot: 'Rotina da equipe', ic: 'usuarios' });
       itens.push({ rota: 'desempenho', rot: 'Desempenho', ic: 'dash' });
       itens.push({ rota: 'auditar', rot: 'Auditoria', ic: 'auditoria' });
@@ -735,11 +734,8 @@ function itensMenu() {
       if (!temRotina()) itens.push({ rota: 'minhas-ausencias', rot: 'Minhas ausências', ic: 'ausencia' });
     }
     if (!bhColaborador()) {
-      if (bhDecide()) {
-        itens.push({ sep: 'Aprovações', grupo: 'aprov' });
-        itens.push({ rota: 'aprovar', rot: 'Para aprovar', ic: 'check', badge: 'badge-aprovar' });
-      }
       itens.push({ sep: 'Acompanhamento', grupo: 'bh' });
+      if (bhDecide()) itens.push({ rota: 'aprovar', rot: 'Para aprovar', ic: 'check', badge: 'badge-aprovar' });
       itens.push({ rota: 'bh', rot: 'Painel do BH', ic: 'dash' });
     }
     if (ehPortalAdmin()) {
