@@ -172,10 +172,13 @@ Paginas.bh = async (alvo) => {
 
   const regs = [...new Set(D.pessoas.map((p) => p.regional).filter(Boolean))].sort();
   const desenhaFiltros = () => {
-    const bases = [...new Set(D.pessoas.filter((p) => !stBH.regional || p.regional === stBH.regional).map((p) => p.unidade))].sort();
+    // só bases de verdade: equipe ligada direto à regional (AT Sul, Gerência Sul) se filtra pela Regional
+    // no BH a regional tem nome próprio (Regional Floriano, AT Sul, Gerência Sul): nunca entra como base
+    const bases = [...new Set(D.pessoas.filter((p) => (!stBH.regional || p.regional === stBH.regional) && p.unidade !== p.regional).map((p) => p.unidade))].sort();
+    if (stBH.base && !bases.includes(stBH.base)) stBH.base = '';
     alvo.querySelector('#bh-filtros').innerHTML = `
       <div class="campo"><label>Regional</label><select class="input" data-b="regional" ${regs.length === 1 ? 'disabled' : ''}><option value="">Todas</option>${regs.map((r) => `<option ${stBH.regional === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>
-      <div class="campo"><label>Base</label><select class="input" data-b="base" ${bases.length === 1 ? 'disabled' : ''}><option value="">Todas</option>${bases.map((r) => `<option ${stBH.base === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>
+      <div class="campo"><label>Base</label><select class="input" data-b="base" ${bases.length <= 1 ? 'disabled' : ''}><option value="">Todas</option>${bases.map((r) => `<option ${stBH.base === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>
       <div class="campo"><label>Situação</label><select class="input" data-b="sit">${[['', 'Todas'], ['neg', 'Horas faltando'], ['pos', 'Horas sobrando'], ['zero', 'Zerado']].map(([k, r]) => `<option value="${k}" ${stBH.sit === k ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
       <div class="campo"><label>Folgas de</label><input type="date" class="input" data-b="de" value="${stBH.de}"></div>
       <div class="campo"><label>até</label><input type="date" class="input" data-b="ate" value="${stBH.ate}"></div>
@@ -377,7 +380,7 @@ function bhAbaBases(el, D, C) {
     const bs = [...new Set(g.map((p) => p.unidade))].sort(); const unica = bs.length === 1 && bs[0] === reg;
     linhas.push({ rot: reg, rg: true, ...a });
     if (unica) itens.push({ rot: reg, rg: true, ...a });
-    else bs.forEach((b) => { const ab = agg(g.filter((p) => p.unidade === b)); itens.push({ rot: b, rg: false, ...ab }); linhas.push({ rot: b, rg: false, ...ab }); });
+    else bs.forEach((b) => { const ab = agg(g.filter((p) => p.unidade === b)); const rot = b === reg ? 'Direto na regional (sem base)' : b; itens.push({ rot, rg: false, ...ab }); linhas.push({ rot, rg: false, ...ab }); });
   });
   linhas.push({ rot: 'Total', rg: true, total: true, ...agg(P) });
   const mx = Math.max(1, ...itens.map((i) => Math.max(Math.abs(i.saldo), i.folgas)));
@@ -469,7 +472,7 @@ async function bhFicha(id, recarregar) {
 }
 
 /* ---------- não bate ponto (só o administrador) ---------- */
-const BH_SEM_PONTO = ['Gerente','Executivo'];
+const BH_SEM_PONTO = ['Gerente', 'Executivo'];
 function bhModalSemPonto(p, marcar, depois) {
   const m = abrirModal({
     titulo: marcar ? `Não bate ponto · ${esc(nomeBonito(p.nome))}` : `Voltar a mostrar · ${esc(nomeBonito(p.nome))}`,

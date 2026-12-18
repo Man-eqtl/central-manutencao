@@ -467,11 +467,14 @@ function filtrosEscopoHTML(st, { comBase = true } = {}) {
   const lideres = lideresVisiveis().filter((u) => passaVisao(u.perfil, u.id, visao));
   const regs = [...new Set(lideres.map((u) => u.regional).filter(Boolean))];
   const regFixa = App.eu.perfil === 'executivo';
-  const bases = [...new Set(lideres.filter((u) => !st.regional || u.regional === st.regional).map((u) => u.base || '(sem base)'))];
+  // só bases de verdade: equipe ligada direto à regional (AT Sul) se filtra pela Regional
+  const regComBases = new Set(lideres.filter((u) => u.base && u.base !== u.regional).map((u) => u.regional));
+  const bases = [...new Set(lideres.filter((u) => (!st.regional || u.regional === st.regional) && u.base && (u.base !== u.regional || regComBases.has(u.regional))).map((u) => u.base))];
+  if (st.base && !bases.includes(st.base)) st.base = '';
   const pessoas = lideres.filter((u) => (!st.regional || u.regional === st.regional) && (!st.base || (u.base || '(sem base)') === st.base));
   return `${chaveVisaoHTML(st)}
     ${regFixa ? '' : `<div class="campo"><label>Regional</label><select class="input" data-f="regional"><option value="">Todas</option>${regs.map((r) => `<option ${st.regional === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select></div>`}
-    ${comBase ? `<div class="campo"><label>Base</label><select class="input" data-f="base"><option value="">Todas</option>${bases.map((b) => `<option ${st.base === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div>` : ''}
+    ${comBase ? `<div class="campo"><label>Base</label><select class="input" data-f="base" ${bases.length ? '' : 'disabled'}><option value="">Todas</option>${bases.map((b) => `<option ${st.base === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div>` : ''}
     <div class="campo largo"><label>${NOME_GRUPO[visao]}</label><select class="input" data-f="lider"><option value="">Todos</option>${pessoas.map((u) => `<option value="${u.id}" ${st.lider === u.id ? 'selected' : ''}>${esc(u.nome)}</option>`).join('')}</select></div>`;
 }
 function aplicaEscopo(rows, st) {
