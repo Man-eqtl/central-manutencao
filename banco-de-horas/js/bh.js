@@ -455,7 +455,7 @@ async function bhFicha(id, recarregar) {
       <div class="card-tit mt" style="display:flex;justify-content:space-between;align-items:center">Folgas${ed ? `<button class="btn btn-peq btn-primario" id="fx-nova">${ic('mais')} Programar folga</button>` : ''}</div>
       ${fol.length ? `<div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Data</th><th>Modalidade</th><th class="r">Previstas</th><th class="r">Realizadas</th><th>Situação</th><th>Justificativa</th>${ed || bhDecide() ? '<th></th>' : ''}</tr></thead><tbody>
         ${fol.slice().reverse().map((f) => `<tr style="${BH_INATIVA.includes(f.status) ? 'opacity:.55' : ''}"><td class="nowrap"><b>${fmtData(f.data)}</b> <span class="small muted">${BH_SEM[semanaSeg(f.data)]}</span></td><td>${BH_MOD[f.modalidade]}</td><td class="r num">${fmtN(f.horas_previstas)}</td><td class="r num">${f.horas_realizadas != null ? fmtN(f.horas_realizadas) : ''}</td><td>${situacao(f)}</td><td class="small" style="max-width:220px">${esc(f.justificativa || '')}</td>
-          ${ed || bhDecide() ? `<td class="r nowrap">${f.status === 'pendente' && bhDecide() ? `<button class="btn btn-peq btn-primario" data-aprov="${f.id}">${ic('check')} Aprovar</button> <button class="btn btn-peq btn-perigo" data-recus="${f.id}">Recusar</button>` : ed && BH_APROVADAS.includes(f.status) ? `${f.data <= hoje ? `<button class="btn btn-peq" data-conf="${f.id}" title="Confirmar realização">${ic('check')}</button> ` : ''}<button class="btn btn-peq" data-repr="${f.id}" title="Reprogramar">${ic('cal')}</button> <button class="btn btn-peq btn-perigo" data-canc="${f.id}" title="Cancelar">${ic('x')}</button>` : ''}</td>` : ''}</tr>`).join('')}
+          ${ed || bhDecide() ? `<td class="r nowrap">${f.status === 'pendente' && bhDecide() ? `<button class="btn btn-peq btn-primario" data-aprov="${f.id}">${ic('check')} Aprovar</button> <button class="btn btn-peq btn-perigo" data-recus="${f.id}">Recusar</button>` : ed && BH_APROVADAS.includes(f.status) ? `${f.data <= hoje ? `<button class="btn btn-peq" data-conf="${f.id}" title="Confirmar realização">${ic('check')}</button> ` : ''}<button class="btn btn-peq" data-repr="${f.id}" title="Reprogramar">${ic('cal')}</button> <button class="btn btn-peq btn-perigo" data-canc="${f.id}" title="Cancelar">${ic('x')}</button>` : bhEhAdmin() && ['realizada', 'parcial'].includes(f.status) ? `<button class="btn btn-peq" data-revisar="${f.id}" title="Corrigir as horas ou marcar que não aconteceu">${ic('editar')} Revisar</button>` : ''}</td>` : ''}</tr>`).join('')}
         </tbody></table></div>` : '<div class="small muted mt-s">Sem folgas registradas.</div>'}`,
     rodape: '<button class="btn" data-fechar>Fechar</button>',
   });
@@ -465,6 +465,7 @@ async function bhFicha(id, recarregar) {
   m.querySelector('#fx-jor')?.addEventListener('click', (e) => { e.preventDefault(); bhModalJornada(p, D, depois); });
   m.querySelector('#fx-ponto')?.addEventListener('click', (e) => { e.preventDefault(); bhModalSemPonto(p, true, async () => { fecharModal(); await depois?.(); }); });
   m.querySelectorAll('[data-conf]').forEach((b) => b.onclick = () => bhModalRealizacao(achar(b.dataset.conf), depois));
+  m.querySelectorAll('[data-revisar]').forEach((b) => b.onclick = () => bhModalRevisar(achar(b.dataset.revisar), p, depois));
   m.querySelectorAll('[data-repr]').forEach((b) => b.onclick = () => bhModalReprogramar(achar(b.dataset.repr), depois));
   m.querySelectorAll('[data-canc]').forEach((b) => b.onclick = () => bhModalCancelar(achar(b.dataset.canc), depois));
   m.querySelectorAll('[data-aprov]').forEach((b) => b.onclick = () => bhDecidir(achar(b.dataset.aprov), true, depois));
@@ -588,6 +589,32 @@ function bhModalReprogramar(f, depois) {
     catch (e) { toast(erroMsg(e), 'erro'); ev.target.disabled = false; }
   };
 }
+// folga já confirmada: só o administrador corrige as horas ou marca que não aconteceu
+function bhModalRevisar(f, p, depois) {
+  const m = abrirModal({
+    titulo: 'Revisar folga confirmada',
+    corpo: `<div class="small muted" style="margin-bottom:12px">${esc(nomeBonito(p.nome))} · ${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · confirmada com <b>${fmtN(f.horas_realizadas)}</b> (jornada atual ${fmtN(p.jornada_horas)}). O que já entrou no saldo não se apaga: a diferença é lançada com o motivo e fica no histórico.</div>
+      <div class="campo"><label>O que corrigir</label><select class="input" id="rv-acao"><option value="horas">As horas compensadas estão erradas</option><option value="nao_aconteceu">A folga não aconteceu</option></select></div>
+      <div class="campo" id="rv-hc"><label>Horas compensadas de verdade</label><input type="number" step="0.25" min="0.25" class="input" id="rv-h" value="${f.modalidade === 'dia' ? p.jornada_horas : f.horas_realizadas}"><div class="small muted mt-s" id="rv-dif"></div></div>
+      <div class="campo"><label>Motivo</label><input class="input" id="rv-mot" maxlength="300" placeholder="Ex.: confirmada com a jornada antiga"></div>`,
+    rodape: `<button class="btn" data-fechar>Voltar</button><button class="btn btn-primario" id="rv-ok">${ic('check')} Salvar revisão</button>`,
+  });
+  const acao = m.querySelector('#rv-acao'); const h = m.querySelector('#rv-h');
+  const atualizar = () => {
+    m.querySelector('#rv-hc').style.display = acao.value === 'horas' ? '' : 'none';
+    const d = acao.value === 'horas' ? Number(h.value || 0) - f.horas_realizadas : -f.horas_realizadas;
+    m.querySelector('#rv-dif').textContent = d > 0 ? `Sai mais ${fmtN(d)} do saldo.` : d < 0 ? `Volta ${fmtN(-d)} para o saldo.` : 'Sem diferença.';
+  };
+  acao.onchange = atualizar; h.oninput = atualizar; atualizar();
+  m.querySelector('#rv-ok').onclick = async (ev) => {
+    const mot = m.querySelector('#rv-mot').value.trim();
+    if (mot.length < 5) return toast('Explique o motivo da revisão.', 'erro');
+    ev.target.disabled = true;
+    const { error } = await sb.rpc('bh_revisar_folga', { p_folga: f.id, p_acao: acao.value, p_horas: acao.value === 'horas' ? Number(h.value) : null, p_motivo: mot });
+    if (error) { ev.target.disabled = false; return toast(erroMsg(error), 'erro'); }
+    fecharModal(); bhInvalidar(); toast('Folga revisada.', 'ok'); await depois?.();
+  };
+}
 function bhModalCancelar(f, depois, motivoPadrao = '') {
   const m = abrirModal({
     titulo: motivoPadrao ? 'A folga não aconteceu' : 'Cancelar folga',
@@ -604,20 +631,25 @@ function bhModalCancelar(f, depois, motivoPadrao = '') {
   };
 }
 function bhModalRealizacao(f, depois, parcial = false) {
+  // folga de dia inteiro marcada com outra jornada: sugere as horas da jornada atual da pessoa
+  const pj = (BH.dados?.todas || []).find((x) => x.id === f.colaborador_id);
+  const jorAtual = f.modalidade === 'dia' && pj && Math.abs(pj.jornada_horas - f.horas_previstas) > 0.01 ? pj.jornada_horas : null;
+  const sugerida = jorAtual ?? f.horas_previstas;
   const m = abrirModal({
     titulo: 'Confirmar realização da folga',
     corpo: `<div class="small muted" style="margin-bottom:12px">${fmtData(f.data)} · ${BH_MOD[f.modalidade]} · ${fmtN(f.horas_previstas)} previstas. A compensação entra no saldo na hora; a próxima planilha do ponto já vem com o débito.</div>
       <div class="linha-campos"><div class="campo"><label>Como foi</label><select class="input" id="rz-st"><option value="realizada" ${parcial ? '' : 'selected'}>Realizada</option><option value="parcial" ${parcial ? 'selected' : ''}>Parcialmente realizada</option></select></div>
-        <div class="campo"><label>Horas efetivamente compensadas</label><input type="number" step="0.25" min="0.25" class="input" id="rz-h" value="${f.horas_previstas}"></div></div>
+        <div class="campo"><label>Horas efetivamente compensadas</label><input type="number" step="0.25" min="0.25" class="input" id="rz-h" value="${sugerida}"></div></div>
+      ${jorAtual ? `<div class="alerta info" style="margin:0 0 12px">${ic('relogio')}<div>A folga foi marcada com ${fmtN(f.horas_previstas)}, mas a jornada atual da pessoa é <b>${fmtN(jorAtual)}</b>. O campo já veio com ${fmtN(jorAtual)}; ajuste se a folga foi de outro jeito.</div></div>` : ''}
       <div class="campo"><label>Observação (opcional)</label><input class="input" id="rz-just"></div>`,
     rodape: `<button class="btn" data-fechar>Voltar</button><button class="btn btn-primario" id="rz-ok">${ic('check')} Confirmar</button>`,
   });
   const st = m.querySelector('#rz-st'); const h = m.querySelector('#rz-h');
-  st.onchange = () => { if (st.value === 'realizada') h.value = f.horas_previstas; };
+  st.onchange = () => { if (st.value === 'realizada') h.value = sugerida; };
   m.querySelector('#rz-ok').onclick = async (ev) => {
     const horas = Number(h.value);
     if (!(horas > 0)) return toast('Informe as horas compensadas.', 'erro');
-    if (st.value === 'parcial' && horas >= f.horas_previstas) return toast('Parcial precisa de menos horas que as previstas.', 'erro');
+    if (st.value === 'parcial' && horas >= sugerida) return toast('Parcial precisa de menos horas que a folga inteira.', 'erro');
     ev.target.disabled = true;
     try { await bhAtualizarFolga(f, { status: st.value, horas_realizadas: horas, justificativa: m.querySelector('#rz-just').value.trim() || `${st.value === 'realizada' ? 'Realização' : 'Realização parcial'} confirmada no painel` }); toast('Realização registrada.', 'ok'); fecharModal(); await depois(); }
     catch (e) { toast(erroMsg(e), 'erro'); ev.target.disabled = false; }
