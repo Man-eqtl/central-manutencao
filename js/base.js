@@ -94,11 +94,48 @@ const nivelDe = (id) => App.sistemas.find((s) => s.id === id)?.nivel || null;
 const sistemaDe = (id) => App.sistemas.find((s) => s.id === id);
 const ehAdmin = () => !!App.eu?.admin;
 
+/* ---------- variação diária e texto para o WhatsApp (Pareceres, Obrigações e Reclamações) ---------- */
+// o botão de copiar e a opção de ocultar as setas aparecem só para quem está em CONFIG.WHATSAPP_EMAILS
+// (ou, com a lista vazia, para os administradores da Central)
+function podeWhats() {
+  const lista = (CONFIG.WHATSAPP_USUARIOS || []).map((e) => String(e).trim().toLowerCase()).filter(Boolean);
+  return lista.length ? lista.includes(App.euImpressao || '') : ehAdmin();
+}
+async function impressaoEmail(email) {
+  try {
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(email || '').trim().toLowerCase()));
+    return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  } catch { return ''; }
+}
+// ocultar as setas vale para este navegador e para as três telas
+const setasOcultas = () => { try { return localStorage.getItem('central:setas') === 'ocultas'; } catch { return false; } };
+function alternarSetas() { try { if (setasOcultas()) localStorage.removeItem('central:setas'); else localStorage.setItem('central:setas', 'ocultas'); } catch { /* sem armazenamento */ } }
+const diaMes = (iso) => dataBR(iso).slice(0, 5);
+// selo no canto do cartão: queda = seta para baixo verde, alta = seta para cima vermelha
+function seloVar(d, dia) {
+  if (d == null || setasOcultas()) return '';
+  const cls = d < 0 ? 'cai' : d > 0 ? 'sobe' : 'igual';
+  return `<div class="kvar ${cls}" title="Em relação ao fechamento de ${dataBR(dia)}"><div class="kvar-n">${ic(d < 0 ? 'arrow-down' : d > 0 ? 'arrow-up' : 'equal')}<span>${d > 0 ? '+' : ''}${fmtN(d)}</span></div><div class="kvar-d">vs ${diaMes(dia)}</div></div>`;
+}
+const sinalWhats = (d) => (d == null ? '' : d < 0 ? `  🟢 ▼ ${fmtN(-d)}` : d > 0 ? `  🔴 ▲ ${fmtN(d)}` : '  ⚪ sem variação');
+// botões "Copiar para o WhatsApp" e "Ocultar/Mostrar setas"; texto() monta a mensagem, redesenhar() refaz a tela
+function botoesWhats(cls = '') {
+  if (!podeWhats()) return '';
+  const o = setasOcultas();
+  return `<span class="whats-ferr ${cls}"><button class="btn btn-mini" data-setas title="${o ? 'Mostrar' : 'Ocultar'} as setas de variação nos cartões (só neste navegador)">${ic(o ? 'eye' : 'eye-off')} ${o ? 'Mostrar setas' : 'Ocultar setas'}</button>`
+    + `<button class="btn btn-verde btn-mini" data-whats title="Copia o texto pronto com os números e a variação">${ic('brand-whatsapp')} Copiar para o WhatsApp</button></span>`;
+}
+function ligarWhats(raiz, texto, redesenhar) {
+  const w = $('[data-whats]', raiz); if (w) w.onclick = async () => toast(await copiar(texto()) ? 'Texto copiado. É só colar no grupo do WhatsApp.' : 'Não consegui copiar.', 'ok');
+  const s = $('[data-setas]', raiz); if (s) s.onclick = () => { alternarSetas(); redesenhar(); };
+}
+
 async function carregarSessao() {
   const [eu, sis] = await Promise.all([sb.rpc('central_eu'), sb.rpc('central_meus_sistemas')]);
   if (eu.error) throw eu.error;
   if (sis.error) throw sis.error;
   App.eu = eu.data; App.sistemas = sis.data || [];
+  App.euImpressao = await impressaoEmail(App.eu?.email);
 }
 
 /* ---------- login ---------- */

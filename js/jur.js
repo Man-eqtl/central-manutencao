@@ -116,21 +116,13 @@ function jAnterior(k = JUR.tipo) {
   const doDia = hs.filter((h) => String(h.data).slice(0, 10) === dia);
   return { dia, pend: doDia.reduce((s, h) => s + Number(h[kp] || 0), 0), venc: doDia.reduce((s, h) => s + Number(h[kv] || 0), 0) };
 }
-const diaMes = (iso) => dataBR(iso).slice(0, 5);
-// selo no canto do cartão: queda = seta para baixo verde, alta = seta para cima vermelha
-function seloVar(d, dia) {
-  if (d == null) return '';
-  const cls = d < 0 ? 'cai' : d > 0 ? 'sobe' : 'igual';
-  return `<div class="kvar ${cls}" title="Em relação ao fechamento de ${dataBR(dia)}"><div class="kvar-n">${ic(d < 0 ? 'arrow-down' : d > 0 ? 'arrow-up' : 'equal')}<span>${d > 0 ? '+' : ''}${fmtN(d)}</span></div><div class="kvar-d">vs ${diaMes(dia)}</div></div>`;
-}
 // texto pronto para colar no grupo
 function textoWhats() {
   const t = T(); const m = jM(jVis()); const a = jAnterior();
-  const sinal = (d) => (d == null ? '' : d < 0 ? `  🟢 ▼ ${fmtN(-d)}` : d > 0 ? `  🔴 ▲ ${fmtN(d)}` : '  ⚪ sem variação');
   const vN = t.vN[0].toUpperCase() + t.vN.slice(1);
   return [`*${t.nome} · ${dataBR(jRef())}*`, JUR.base ? `Base ${JUR.base}` : 'Todas as bases', '',
-    `Pendentes: *${fmtN(m.pend)}*${sinal(a ? m.pend - a.pend : null)}`,
-    `${vN}: *${fmtN(m.venc)}*${sinal(a ? m.venc - a.venc : null)}`, '',
+    `Pendentes: *${fmtN(m.pend)}*${sinalWhats(a ? m.pend - a.pend : null)}`,
+    `${vN}: *${fmtN(m.venc)}*${sinalWhats(a ? m.venc - a.venc : null)}`, '',
     a ? `_Variação em relação ao fechamento de ${dataBR(a.dia)}._` : '_Ainda não há um dia anterior guardado para comparar._'].join('\n');
 }
 const secao = (icone, txt, extra = '') => `<div class="secao-titulo">${ic(icone)} ${txt}${extra ? ` <span class="small muted" style="text-transform:none;letter-spacing:0;font-weight:400">· ${extra}</span>` : ''}</div>`;
@@ -241,15 +233,14 @@ function tabelaAtrasados(l) {
 }
 async function jGeral(corpo) {
   const t = T(); const l = jVis(); const m = jM(l);
-  const bWa = `<button class="btn btn-verde btn-mini sec-btn" id="jwhats" title="Copia o texto com pendentes, ${t.vN} e a variação">${ic('brand-whatsapp')} Copiar para o WhatsApp</button>`;
-  corpo.innerHTML = `${secao(t.icone, t.nome, JUR.base ? 'base ' + esc(JUR.base) : 'todas as bases').replace(/<\/div>$/, bWa + '</div>')}<div class="grade g4">${kpisTipo(m)}</div>
+  corpo.innerHTML = `${secao(t.icone, t.nome, JUR.base ? 'base ' + esc(JUR.base) : 'todas as bases').replace(/<\/div>$/, botoesWhats('sec-btn') + '</div>')}<div class="grade g4">${kpisTipo(m)}</div>
     ${secao('calendar-check', 'Compromissos de entrega', 'datas prometidas pelos responsáveis para ' + t.varios + ' pendentes')}<div class="grade g4">${kpisComp(m)}</div>
     <div class="card entra" style="margin-top:14px"><h3>${t.curto} ${t.vN} por base</h3><div class="cap">Quantidade por faixa de atraso. O nome abaixo da base é o responsável.</div>${graficoBases(l)}</div>
     <div class="card entra" id="jtop" style="margin-top:14px">${JUR.tipo === 'of'
       ? '<h3>Maiores multas em aberto</h3><div class="cap">As 10 obrigações pendentes com a maior multa atualizada. Clique na linha para abrir na fila.</div>' + tabelaMultas(l)
       : '<h3>Pareceres mais atrasados</h3><div class="cap">Os 10 pareceres pendentes há mais tempo depois da data limite. Clique na linha para abrir na fila.</div>' + tabelaAtrasados(l)}</div>`;
   $('#jtop').onclick = (e) => { const it = e.target.closest('[data-num]'); if (!it) return; JUR.busca = { [JUR.tipo]: it.dataset.num }; location.hash = '#/jur/fila'; };
-  $('#jwhats').onclick = async () => toast(await copiar(textoWhats()) ? 'Texto copiado. É só colar no grupo do WhatsApp.' : 'Não consegui copiar.', 'ok');
+  ligarWhats(corpo, textoWhats, () => jGeral(corpo));
 }
 
 /* ---------- bases e responsáveis (do tipo escolhido) ---------- */

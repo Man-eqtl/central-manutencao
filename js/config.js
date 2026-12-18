@@ -19,4 +19,11 @@ window.CONFIG = {
 
   // Endereço do Painel de Gestão (Rotina e Banco de Horas), usado nos atalhos da tela de acessos
   PORTAL_URL: '../painel-rh/',
+
+  // Quem vê o botão "Copiar para o WhatsApp" e a opção de ocultar as setas de variação
+  // (Pareceres, Obrigações de fazer e Reclamações). Como o repositório é público, o e-mail de login
+  // não fica escrito aqui: fica a "impressão" SHA-256 do e-mail em minúsculas. Para incluir alguém,
+  // gere no terminal:  printf '%s' 'nome@equatorialenergia.com.br' | sha256sum
+  // Se a lista ficar vazia, os botões aparecem só para quem é administrador da Central.
+  WHATSAPP_USUARIOS: ['f4f0095aa65a8f87f164dccb8f11e5968a93c7cb80bd8bac09a8ae93d1e9dbbd'],
 };

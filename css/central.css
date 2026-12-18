@@ -199,7 +199,9 @@ textarea.input { min-height: 80px; resize: vertical; }
 .kvar-n .ti { font-size: 26px; }
 .kvar-d { font-size: 10.5px; font-weight: 600; color: var(--ink-3); margin-top: 3px; }
 .kvar.cai .kvar-n { color: var(--ok); } .kvar.sobe .kvar-n { color: var(--bad); } .kvar.igual .kvar-n { color: var(--ink-3); font-size: 15px; }
-.secao-titulo .sec-btn { order: 2; text-transform: none; letter-spacing: 0; }
+.secao-titulo .sec-btn { order: 2; text-transform: none; letter-spacing: 0; font-weight: 600; }
+.whats-ferr { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.whats-linha { display: flex; justify-content: flex-end; margin: -4px 0 10px; }
 .graf { position: relative; height: 280px; } .graf.alto { height: 340px; } .graf.baixo { height: 220px; }
 .filtros { display: flex; flex-wrap: nowrap; gap: 8px; align-items: flex-end; background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--radius); padding: 10px 12px; margin-bottom: 16px; box-shadow: var(--shadow); overflow-x: auto; }
 .filtros .campo { margin: 0; flex: 1 1 0; min-width: 112px; gap: 3px; }

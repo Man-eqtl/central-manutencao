@@ -148,8 +148,40 @@ Rotas.rc = async function rc(alvo, partes) {
 };
 
 /* ---------- visão geral ---------- */
-function kpi(lbl, icone, alvo, pe, cls = '', suf = '') {
-  return `<div class="card kpi entra ${cls}"><div class="lbl">${ic(icone)} ${lbl}</div><div class="val" data-alvo="${alvo}" data-suf="${suf}">0</div><div class="pe">${pe}</div></div>`;
+function kpi(lbl, icone, alvo, pe, cls = '', suf = '', extra = '') {
+  return `<div class="card kpi entra ${cls}${extra ? ' com-var' : ''}">${extra}<div class="lbl">${ic(icone)} ${lbl}</div><div class="val" data-alvo="${alvo}" data-suf="${suf}">0</div><div class="pe">${pe}</div></div>`;
+}
+
+/* ---------- variação em relação ao fim do dia anterior ----------
+   As reclamações não têm um retrato diário guardado no banco, mas cada nota traz
+   a data de criação, o prazo e a data da resposta. Com isso dá para refazer como
+   estavam as notas no fim de ontem: aberta se já tinha sido criada e ainda não
+   tinha resposta; atrasada se, além disso, o prazo era anterior a ontem (a mesma
+   regra do painel). Só vale com os filtros que não dependem do dia (base,
+   controller, tipo, busca); com filtro de prazo, mês ou ano, não há seta. */
+const rcDia = (v) => (v ? String(v).slice(0, 10) : '');
+function rcVarAtiva() { const f = RC.f; return ['abertas', ''].includes(f.status) && !f.prazo && !f.mes && !f.ano; }
+function rcAnterior() {
+  if (!rcVarAtiva()) return null;
+  const hoje = RC.cfg.hoje || hojeISO();
+  const dia = new Date(Date.parse(hoje + 'T12:00:00Z') - 864e5).toISOString().slice(0, 10);
+  const abertas = filtrar(RC.dados, { semStatus: true }).filter((n) => (!n.criada_em || rcDia(n.criada_em) <= dia)
+    && (n.aberta || (n.respondida_em && rcDia(n.respondida_em) > dia)));
+  const atras = abertas.filter((n) => n.prazo && n.prazo < dia).length;
+  return { dia, atras, noPrazo: abertas.length - atras };
+}
+function rcNumeros() {
+  const abertas = filtrar(RC.dados).filter((n) => n.aberta);
+  const atras = abertas.filter((n) => n.status_rc === 'Atrasada').length;
+  return { atras, noPrazo: abertas.length - atras };
+}
+function textoRc() {
+  const f = RC.f; const m = rcNumeros(); const a = rcAnterior();
+  const onde = [f.base ? `Base ${f.base}` : 'Todas as bases', f.controller ? `controller ${titulo(f.controller)}` : '', f.grupo ? `tipo ${f.grupo}` : ''].filter(Boolean).join(' · ');
+  return [`*Reclamações de clientes · ${dataBR(RC.cfg.hoje || hojeISO())}*`, onde, '',
+    `Atrasadas: *${fmtN(m.atras)}*${sinalWhats(a ? m.atras - a.atras : null)}`,
+    `Pendentes no prazo: *${fmtN(m.noPrazo)}*${sinalWhats(a ? m.noPrazo - a.noPrazo : null)}`, '',
+    a ? `_Variação em relação ao fim do dia ${dataBR(a.dia)}._` : ''].join('\n').trim();
 }
 function barrasEmpilhadas(canvas, rotulos, series, { horizontal = false, legenda = true } = {}) {
   return grafico(canvas, {
@@ -180,10 +212,11 @@ async function rcGeral(corpo) {
     const vence2 = abertas.filter((n) => n.dias_restantes != null && n.dias_restantes >= 0 && n.dias_restantes <= 2).length;
     const semTipo = abertas.filter((n) => !n.tipo).length;
     const maisVelha = Math.max(0, ...atras.map((n) => -n.dias_restantes));
-    corpo.innerHTML = filtrosHTML() + `
+    const ant = rcAnterior();
+    corpo.innerHTML = filtrosHTML() + (podeWhats() ? `<div class="whats-linha">${botoesWhats()}</div>` : '') + `
       <div class="grade g5">
-        ${kpi('Atrasadas', 'alert-triangle', atras.length, atras.length ? `a mais antiga venceu há ${fmtN(maisVelha)} dias` : 'nenhuma vencida', atras.length ? 'bad' : 'ok')}
-        ${kpi('Pendentes no prazo', 'hourglass', abertas.length - atras.length, `${fmtN(vence2)} vencem em até 2 dias`, vence2 ? 'warn' : '')}
+        ${kpi('Atrasadas', 'alert-triangle', atras.length, atras.length ? `a mais antiga venceu há ${fmtN(maisVelha)} dias` : 'nenhuma vencida', atras.length ? 'bad' : 'ok', '', ant ? seloVar(atras.length - ant.atras, ant.dia) : '')}
+        ${kpi('Pendentes no prazo', 'hourglass', abertas.length - atras.length, `${fmtN(vence2)} vencem em até 2 dias`, vence2 ? 'warn' : '', '', ant ? seloVar(abertas.length - atras.length - ant.noPrazo, ant.dia) : '')}
         ${kpi('Respondidas no prazo', 'circle-check', fech.length ? Math.round((100 * noPrazo) / fech.length) : 0, `${fmtN(noPrazo)} de ${fmtN(fech.length)} respondidas (histórico)`, 'navy', '%')}
         ${kpi('Sem tipo', 'tag', semTipo, 'abertas sem tipo de reclamação', semTipo ? 'warn' : 'ok')}
         ${kpi('Notas no filtro', 'list-numbers', F.length, `${fmtN(abertas.length)} abertas · ${fmtN(F.length - abertas.length)} fechadas`)}
@@ -200,7 +233,7 @@ async function rcGeral(corpo) {
         <div class="card entra"><h3>Área da reclamação</h3><div class="cap">Rural x urbano</div><div class="graf baixo"><canvas id="g5"></canvas></div></div>
         <div class="card entra"><h3>Notas por regional</h3><div class="cap">Regional Floriano x Regional Picos</div><div class="graf baixo"><canvas id="g6"></canvas></div></div>
       </div>`;
-    ligarFiltros(corpo, desenhar); animarNumeros(corpo);
+    ligarFiltros(corpo, desenhar); ligarWhats(corpo, textoRc, desenhar); animarNumeros(corpo);
     // 1. controllers (empilhado pela situação do prazo, como no BI)
     const ctr = opcoes(F, 'controller').sort((a, b) => F.filter((n) => n.controller === b).length - F.filter((n) => n.controller === a).length);
     const stUsados = ST_ORDEM.filter((st) => F.some((n) => n.status_rc === st));
