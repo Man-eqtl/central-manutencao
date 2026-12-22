@@ -17,7 +17,7 @@ const segAreas = () => [...new Set(SEG.d.pessoas.map(segArea))].sort((a, b) => a
 const segRegs = () => [...new Set([...SEG_REG0, ...SEG.d.pessoas.map((p) => p.regional)])];
 const SEG_PLANO = {
   pms: { n: 'PMS', i: 'clipboard-check', d: 'Inspeções dinâmicas + estáticas registradas no PMS.' },
-  ciclo: { n: 'Ciclo +10', i: 'repeat', d: 'Só inspeções dinâmicas, com meta por ciclo (1 a 10, 11 a 20 e 21 ao fim do mês). O que sobra num ciclo não cobre a falta de outro.' },
+  ciclo: { n: 'Ciclo +10', i: 'repeat', d: 'Só inspeções dinâmicas, com meta por ciclo (1 a 10, 11 a 20 e 21 ao fim do mês). Na linha de cada pessoa, o que sobra num ciclo não cobre a falta de outro.' },
   anjo: { n: 'Anjo da Guarda', i: 'shield-heart', d: 'Registros "Anjos da Guarda" do formulário Jornada de Segurança.' },
   altas: { n: 'Altas Horas', i: 'moon-stars', d: 'Registros "Altas Horas" da Jornada de Segurança, mais as inspeções dinâmicas do PMS feitas a partir das 19h (que também contam no Ciclo +10 e no PMS).' },
   dds: { n: 'DSS', i: 'messages', d: 'Diálogo Semanal de Segurança, mais os DSS lançados no PMS. O mesmo DSS lançado nos dois, no mesmo dia, conta uma vez só. Reprovado no PMS não conta.' },
@@ -96,6 +96,8 @@ const sNomeMes = (ym) => `${SEG_MES[Number(ym.slice(5, 7)) - 1]}/${ym.slice(2, 4
 const sSoma = (v) => (Array.isArray(v) ? v.reduce((a, x) => a + Number(x || 0), 0) : Number(v || 0));
 // 100% só quando fechou mesmo; 99,6% não vira 100%
 const sPct = (cump, meta) => (meta ? (cump >= meta ? 100 : Math.min(99, Math.round((100 * cump) / meta))) : null);
+// grupo (cards, bases, regionais): total feito ÷ meta, pode passar de 100%
+const sPctT = (real, meta) => (meta ? (real >= meta ? Math.round((100 * real) / meta) : Math.min(99, Math.round((100 * real) / meta))) : null);
 const sFx = (p) => (p == null ? 'na' : p >= 100 ? 'ok' : p >= 70 ? 'warn' : 'bad');
 const sTxt = (p) => (p == null ? '—' : p + '%');
 
@@ -155,12 +157,15 @@ function segItem(pl, p, ym) {
   const cump = Array.isArray(v) ? v.reduce((a, x, i) => a + Math.min(c[i], x), 0) : Math.min(real, v);
   return { ag, agc, meta: sSoma(v), real, cump, c, m: v, ciclos: Array.isArray(v) ? v.filter((x, i) => x && c[i] >= x).length : null };
 }
-// soma por pessoa e mês; o excesso de um não cobre a falta de outro
+// pct = aderência da pessoa (o excesso de um mês não cobre a falta de outro); tot = resultado do grupo
 function segSoma(pl, ps, ms) {
   const t = { meta: 0, real: 0, cump: 0, fora: 0, ag: 0 };
   ps.forEach((p) => ms.forEach((m) => { const x = segItem(pl, p, m); t.ag += x.ag; if (x.meta) { t.meta += x.meta; t.real += x.real; t.cump += x.cump; } else t.fora += x.real; }));
-  t.pct = sPct(t.cump, t.meta); return t;
+  t.pct = sPct(t.cump, t.meta); t.tot = sPctT(t.real, t.meta); return t;
 }
+// média do grupo: cada plano entra até 100%, para um não esconder o outro
+const sMed = (v) => { const x = v.filter((q) => q != null).map((q) => Math.min(100, q)); return x.length ? Math.floor(x.reduce((a, q) => a + q, 0) / x.length) : null; };
+const segMediaG = (ps, ms) => sMed(SEG_PLANOS.map((pl) => segSoma(pl, ps, ms).tot));
 // aderência geral = média simples dos planos que têm meta
 function segMedia(ps, ms) { const v = SEG_PLANOS.map((pl) => segSoma(pl, ps, ms).pct).filter((x) => x != null); return v.length ? Math.floor(v.reduce((a, x) => a + x, 0) / v.length) : null; }
 function segPessoas() {
@@ -232,24 +237,24 @@ function sGeral(corpo) {
   const T = Object.fromEntries(SEG_PLANOS.map((pl) => [pl, segSoma(pl, ps, ms)]));
   // quem não registrou nada num plano em que tinha meta
   const zero = L.map((l) => [l.p, SEG_PLANOS.filter((pl) => l.c[pl].meta && !l.c[pl].real)]).filter((x) => x[1].length);
-  const grupo = (tit, chaves, filtro) => `<div class="card"><h3>${tit}</h3><div class="cap">Média dos planos com meta</div>${chaves.map(([k, n]) => { const q = filtro(k); return q == null ? '' : `<div class="slin"><b>${esc(n)}</b><div class="tr"><div class="sb-${sFx(q)}" style="width:${q}%"></div></div><span class="v sc-${sFx(q)}">${q}%</span></div>`; }).join('')}</div>`;
+  const grupo = (tit, chaves, filtro) => `<div class="card"><h3>${tit}</h3><div class="cap">Média dos planos com meta, cada um até 100%</div>${chaves.map(([k, n]) => { const q = filtro(k); return q == null ? '' : `<div class="slin"><b>${esc(n)}</b><div class="tr"><div class="sb-${sFx(q)}" style="width:${q}%"></div></div><span class="v sc-${sFx(q)}">${q}%</span></div>`; }).join('')}</div>`;
   // por cargo: vale o cargo que a pessoa tinha em cada mês
-  const porCargo = (k) => { const v = SEG_PLANOS.map((pl) => { let me = 0; let cu = 0; ps.forEach((p) => ms.forEach((m) => { if (segCargo(p, m) === k) { const x = segItem(pl, p, m); me += x.meta; cu += x.cump; } })); return sPct(cu, me); }).filter((x) => x != null); return v.length ? Math.floor(v.reduce((a, x) => a + x, 0) / v.length) : null; };
+  const porCargo = (k) => { const v = SEG_PLANOS.map((pl) => { let me = 0; let re = 0; ps.forEach((p) => ms.forEach((m) => { if (segCargo(p, m) === k) { const x = segItem(pl, p, m); if (x.meta) { me += x.meta; re += x.real; } } })); return sPctT(re, me); }); return sMed(v); };
   corpo.innerHTML = `${sAviso()}${sAvisoAg(ps, ms)}
     <div class="splanos">${SEG_PLANOS.map((pl) => { const t = T[pl]; return `<button class="card splano" data-plano="${pl}" title="${esc(SEG_PLANO[pl].d)}"><span class="t">${ic(SEG_PLANO[pl].i)} ${SEG_PLANO[pl].n}</span>
-        <span class="v sc-${sFx(t.pct)}">${sTxt(t.pct)}</span><span class="p">${t.meta ? `${fmtN(t.real)} feitos · meta ${fmtN(t.meta)}` : 'sem meta no filtro'}</span>
-        <span class="sbar">${doAno.map((m) => { const q = segSoma(pl, ps, [m]).pct; return `<span class="${m === SEG.per ? 'on' : ''}" title="${sNomeMes(m)}: ${sTxt(q)}"><span class="c"><i class="sb-${sFx(q)}" style="height:${q ?? 0}%"></i></span><span class="l" style="display:block">${SEG_MES[+m.slice(5) - 1][0]}</span></span>`; }).join('')}</span></button>`; }).join('')}</div>
+        <span class="v sc-${sFx(t.tot)}">${sTxt(t.tot)}</span><span class="p">${t.meta ? `${fmtN(t.real)} feitos · meta ${fmtN(t.meta)}` : 'sem meta no filtro'}</span>
+        <span class="sbar">${doAno.map((m) => { const q = segSoma(pl, ps, [m]).tot; return `<span class="${m === SEG.per ? 'on' : ''}" title="${sNomeMes(m)}: ${sTxt(q)}"><span class="c"><i class="sb-${sFx(q)}" style="height:${Math.min(100, q ?? 0)}%"></i></span><span class="l" style="display:block">${SEG_MES[+m.slice(5) - 1][0]}</span></span>`; }).join('')}</span></button>`; }).join('')}</div>
     ${sLeg(sLegAg(segAgTotal(ps, ms)))}
     <div class="card" style="margin-top:16px"><div class="ferr" style="margin-bottom:6px"><div><h3>Aderência de cada pessoa · ${segNomePer()}</h3><div class="cap" style="margin:0">Clique no nome para ver o ano da pessoa</div></div>
       <span class="sp" style="display:flex;gap:6px;flex-wrap:wrap">${podeWhats() ? `<button class="btn btn-verde btn-mini" id="swh">${ic('brand-whatsapp')} Copiar para o WhatsApp</button>` : ''}${window.SEG_PREVIA ? '' : `<button class="btn btn-mini" id="sxl">${ic('file-spreadsheet')} Excel</button>`}</span></div>
       <div class="tw"><table class="stab"><thead><tr><th>Pessoa</th><th>Média</th>${SEG_PLANOS.map((pl) => `<th>${SEG_PLANO[pl].n}</th>`).join('')}</tr></thead><tbody>
       ${L.map((l) => `<tr><td>${sNomeBt(l.p, sSubPessoa(l.p, ms))}</td><td><b class="sc-${sFx(l.g)}" style="font-size:16px">${sTxt(l.g)}</b></td>${SEG_PLANOS.map((pl) => `<td>${sCel(l.c[pl])}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="7">${vazio('Ninguém neste filtro.')}</td></tr>`}
-      ${L.length ? `<tr class="tot"><td>Gerência</td><td>${sTxt(segMedia(ps, ms))}</td>${SEG_PLANOS.map((pl) => `<td>${T[pl].meta ? `${sTxt(T[pl].pct)} · ${fmtN(T[pl].real)} de ${fmtN(T[pl].meta)}` : '—'}</td>`).join('')}</tr>` : ''}</tbody></table></div>
-      <div class="small muted" style="margin-top:8px">No Ciclo +10 a meta é por ciclo: quem fez 10 de 10 no mês, mas deixou faltar num dos ciclos, fica abaixo de 100%. Do mesmo jeito, o excesso de uma pessoa ou de um mês não cobre a falta de outro.</div></div>
+      ${L.length ? `<tr class="tot"><td>Gerência</td><td>${sTxt(segMediaG(ps, ms))}</td>${SEG_PLANOS.map((pl) => `<td>${T[pl].meta ? `${sTxt(T[pl].tot)} · ${fmtN(T[pl].real)} de ${fmtN(T[pl].meta)}` : '—'}</td>`).join('')}</tr>` : ''}</tbody></table></div>
+      <div class="small muted" style="margin-top:8px">Nos cards e na linha da Gerência, o resultado é o total feito dividido pela meta, e pode passar de 100%. Na linha de cada pessoa vale a aderência: o que sobra num mês ou num ciclo não cobre a falta de outro. Na média, cada plano entra com no máximo 100%.</div></div>
     <div class="grade g3" style="margin-top:14px">
       <div class="card"><h3>Sem nenhum registro</h3><div class="cap">Tinha meta em ${segNomePer()} e não registrou</div>${zero.length ? `<div class="saten">${zero.map(([p, v]) => `<div>${sNomeBt(p)}<span>${v.map((x) => SEG_PLANO[x].n).join(', ')}</span></div>`).join('')}</div>` : vazio('Todo mundo registrou algo em cada plano.', 'circle-check')}</div>
       ${grupo('Por cargo', Object.entries(SEG_CARGO), porCargo)}
-      ${grupo('Por regional', segRegs().map((r) => [r, r]), (r) => segMedia(ps.filter((p) => p.regional === r), ms))}</div>`;
+      ${grupo('Por regional', segRegs().map((r) => [r, r]), (r) => segMediaG(ps.filter((p) => p.regional === r), ms))}</div>`;
   corpo.onclick = (e) => { const b = e.target.closest('[data-plano]'); if (b) { SEG.evo = b.dataset.plano; segIr('evolucao'); } };
   const w = $('#swh', corpo); if (w) w.onclick = async () => { const ok = await copiar(segTexto(L, T, ps, ms)); toast(ok ? 'Texto copiado. É só colar no grupo.' : 'Não consegui copiar.', ok ? 'ok' : 'erro'); };
   const x = $('#sxl', corpo); if (x) x.onclick = segExcel;
@@ -257,7 +262,7 @@ function sGeral(corpo) {
 function segTexto(L, T, ps, ms) {
   const b = (q) => ({ ok: '🟢', warn: '🟡', bad: '🔴', na: '⚪' }[sFx(q)]);
   return `*Planos de Segurança · GM Sul · ${segNomePer()}*${SEG.per.length === 7 && segParcial(SEG.per) ? `\n_Em andamento, dados até ${dataBR(SEG.ate)}_` : ''}\n\n`
-    + SEG_PLANOS.filter((pl) => T[pl].meta).map((pl) => `${b(T[pl].pct)} ${SEG_PLANO[pl].n}: *${sTxt(T[pl].pct)}* (${T[pl].real} feitos, meta ${T[pl].meta})`).join('\n')
+    + SEG_PLANOS.filter((pl) => T[pl].meta).map((pl) => `${b(T[pl].tot)} ${SEG_PLANO[pl].n}: *${sTxt(T[pl].tot)}* (${T[pl].real} feitos, meta ${T[pl].meta})`).join('\n')
     + (segAgTotal(ps, ms) ? `\n⏳ ${segAgTotal(ps, ms)} aguardando análise no PMS (já contados)` : '')
     + `\n\n*Aderência por pessoa*\n` + L.filter((l) => l.g != null).map((l) => `${b(l.g)} ${l.p.curto}: ${l.g}%`).join('\n');
 }
@@ -279,12 +284,13 @@ function segMR(pl, p, ms, cic) {
   t.desvio = t.cump < t.meta ? t.cump - t.meta : t.real - t.meta;   // o que falta de verdade, ou o que passou
   return t;
 }
-const segJunta = (L) => { const t = { meta: 0, real: 0, cump: 0, ag: 0 }; L.forEach((x) => { t.meta += x.meta; t.real += x.real; t.cump += x.cump; t.ag += x.ag; }); t.pct = sPct(t.cump, t.meta); return t; };
+const segJunta = (L) => { const t = { meta: 0, real: 0, cump: 0, ag: 0 }; L.forEach((x) => { t.meta += x.meta; t.real += x.real; t.cump += x.cump; t.ag += x.ag; }); t.pct = sPctT(t.real, t.meta); return t; };
 function sVeloc(q) {
+  const qa = Math.min(100, q ?? 0);
   const comp = Math.PI * 100; const cor = { ok: '#4CC38A', warn: '#E7B95B', bad: '#F0605D', na: '#7FB8E8' }[sFx(q)];
   const a = Math.PI * (1 - 0.7); const pt = (r) => `${(120 + r * Math.cos(a)).toFixed(1)} ${(122 - r * Math.sin(a)).toFixed(1)}`;
   return `<svg viewBox="0 0 240 150" role="img" aria-label="Aderência de ${sTxt(q)}"><path d="M20 122A100 100 0 0 1 220 122" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="20" stroke-linecap="round"/>
-    ${q ? `<path class="arco" d="M20 122A100 100 0 0 1 220 122" fill="none" stroke="${cor}" stroke-width="20" stroke-linecap="round" stroke-dasharray="${comp.toFixed(1)}" stroke-dashoffset="${comp.toFixed(1)}" data-ate="${(comp * (1 - q / 100)).toFixed(1)}"/>` : ''}
+    ${q ? `<path class="arco" d="M20 122A100 100 0 0 1 220 122" fill="none" stroke="${cor}" stroke-width="20" stroke-linecap="round" stroke-dasharray="${comp.toFixed(1)}" stroke-dashoffset="${comp.toFixed(1)}" data-ate="${(comp * (1 - qa / 100)).toFixed(1)}"/>` : ''}
     <path d="M${pt(86)}L${pt(114)}" stroke="#fff" stroke-width="2"/><text x="${(120 + 74 * Math.cos(a)).toFixed(0)}" y="${(126 - 74 * Math.sin(a)).toFixed(0)}" fill="#C9DAEB" font-size="11" text-anchor="middle">70%</text>
     <text x="120" y="118" fill="#fff" font-size="46" font-weight="800" text-anchor="middle">${sTxt(q)}</text><text x="20" y="147" fill="#C9DAEB" font-size="12" text-anchor="middle">0</text><text x="214" y="147" fill="#C9DAEB" font-size="12" text-anchor="middle">100%</text></svg>`;
 }
@@ -308,7 +314,7 @@ function sMetaReal(corpo) {
       ${L.map((x) => { const f = sFx(x.pct); return `<div class="mrp">${ic(f === 'ok' ? 'circle-check-filled' : f === 'warn' ? 'alert-circle-filled' : 'circle-x-filled', `style="color:var(--${f})"`)}<div>${sNomeBt(x.p, sSubPessoa(x.p, ms))}</div>
         ${tri ? `<div class="mr3">${[0, 1, 2].map((c) => { const y = segMR(pl, x.p, ms, c); return `<div title="${nomeC[c]}: ${y.real} de ${y.meta}"><div class="mrt"><i class="sb-${sFx(y.pct)}" style="width:${y.pct ?? 0}%"></i></div><small>${c + 1}º · <b>${y.real}</b> de ${y.meta}</small></div>`; }).join('')}</div>` : `<div class="mrt"><i class="sb-${f}" style="width:${(100 * x.real) / mxP}%"></i><u style="left:${(100 * x.meta) / mxP}%"></u></div>`}<div class="r"><b>${x.real}</b> / ${x.meta}</div><div class="r sc-${x.desvio < 0 ? 'bad' : 'ok'}"><b>${x.desvio > 0 ? '+' : x.desvio < 0 ? '−' : ''}${Math.abs(x.desvio)}</b></div><div class="r sc-${f}"><b>${sTxt(x.pct)}</b></div></div>`; }).join('')}
       ${sLeg(T.ag ? `<span>${T.ag} aguardando análise, já contados</span>` : '')}
-      <div class="small muted" style="margin-top:8px">${falta ? `Faltaram ${fmtN(falta)} para todos cumprirem.` : 'Todos cumpriram.'} O que passa da meta aparece no desvio, mas não cobre a falta de outra pessoa${pl === 'ciclo' && cic === '' ? ' nem de outro ciclo' : ''}.</div></div>` : `<div class="card">${vazio('Ninguém tem meta deste plano no filtro.')}</div>`}`;
+      <div class="small muted" style="margin-top:8px">${falta ? `Faltaram ${fmtN(falta)} para cada um cumprir a sua meta.` : 'Todos cumpriram.'} O velocímetro e as bases mostram o total feito dividido pela meta.${pl === 'ciclo' && cic === '' ? ' Na linha da pessoa, o que sobra num ciclo não cobre a falta de outro.' : ''}</div></div>` : `<div class="card">${vazio('Ninguém tem meta deste plano no filtro.')}</div>`}`;
   corpo.onclick = (e) => { const b = e.target.closest('[data-mr],[data-cic]'); if (!b) return; if (b.dataset.mr) SEG.mr = b.dataset.mr; else SEG.cic = b.dataset.cic === '' ? '' : Number(b.dataset.cic); segIr('meta'); };
   requestAnimationFrame(() => requestAnimationFrame(() => { const a = $('.arco', corpo); if (a) a.style.strokeDashoffset = a.dataset.ate; }));
 }
@@ -320,15 +326,15 @@ function sEvolucao(corpo) {
   const ano = (SEG.per || SEG.meses[SEG.meses.length - 1]).slice(0, 4); const ms = SEG.meses.filter((m) => m.startsWith(ano)); const k = SEG.evo; const fe = segFechados(ano);
   const ult = SEG.meses[SEG.meses.length - 1];
   const ps = SEG.d.pessoas.filter((p) => ms.some((m) => segNoTime(p, m)) && (!SEG.area || segArea(p) === SEG.area) && (!SEG.reg || p.regional === SEG.reg) && (!SEG.cargo || segCargo(p, segUltMes(p, ms)) === SEG.cargo) && (!SEG.eq || segNoTime(p, ult)));
-  const cel = (q, m) => { if (k === 'media') { const v = segMedia(q, [m]); return `<span class="scel sf-${sFx(v)}" style="min-width:52px"><b>${sTxt(v)}</b>${sAg(segAgTotal(q, [m]))}</span>`; }
-    const x = q.length === 1 ? segItem(k, q[0], m) : segSoma(k, q, [m]); const v = sPct(x.cump, x.meta); return x.meta ? `<span class="scel sf-${sFx(v)}" style="min-width:52px"><b>${fmtN(x.real)}</b><small>de ${x.meta}</small>${sAg(x.ag)}</span>` : `<span class="scel sf-na" style="min-width:52px">${x.real || x.fora || '—'}${sAg(x.ag)}</span>`; };
-  const anoP = (q) => (k === 'media' ? segMedia(q, fe) : segSoma(k, q, fe).pct);
+  const cel = (q, m, gr = false) => { if (k === 'media') { const v = gr ? segMediaG(q, [m]) : segMedia(q, [m]); return `<span class="scel sf-${sFx(v)}" style="min-width:52px"><b>${sTxt(v)}</b>${sAg(segAgTotal(q, [m]))}</span>`; }
+    const x = gr ? segSoma(k, q, [m]) : segItem(k, q[0], m); const v = gr ? x.tot : sPct(x.cump, x.meta); return x.meta ? `<span class="scel sf-${sFx(v)}" style="min-width:52px"><b>${fmtN(x.real)}</b><small>de ${x.meta}</small>${sAg(x.ag)}</span>` : `<span class="scel sf-na" style="min-width:52px">${x.real || x.fora || '—'}${sAg(x.ag)}</span>`; };
+  const anoP = (q) => (k === 'media' ? segMedia(q, fe) : segSoma(k, q, fe).pct); const anoG = k === 'media' ? segMediaG(ps, fe) : segSoma(k, ps, fe).tot;
   const L = ps.filter((p) => k === 'media' || ms.some((m) => segItem(k, p, m).meta || segItem(k, p, m).real)).sort((a, b) => (anoP([b]) ?? -1) - (anoP([a]) ?? -1));
   corpo.innerHTML = `<div class="filtro-chips" style="margin-bottom:12px">${[['media', 'Média dos planos'], ...SEG_PLANOS.map((p) => [p, SEG_PLANO[p].n])].map(([x, n]) => `<button class="fchip ${x === k ? 'on' : ''}" data-k="${x}">${n}</button>`).join('')}</div>
     <div class="card"><h3>${k === 'media' ? 'Média dos planos com meta' : SEG_PLANO[k].n} · ${ano}</h3><div class="cap">${k === 'media' ? 'Média simples da aderência em cada plano que tem meta para o cargo' : esc(SEG_PLANO[k].d)}</div>
     <div class="tw"><table class="stab"><thead><tr><th>Pessoa</th>${ms.map((m) => `<th>${SEG_MES[+m.slice(5) - 1]}${segParcial(m) ? '*' : ''}</th>`).join('')}<th>Ano</th></tr></thead><tbody>
     ${L.map((p) => `<tr><td>${sNomeBt(p, sSubPessoa(p, ms))}</td>${ms.map((m) => `<td>${segNoTime(p, m) ? cel([p], m) : ''}</td>`).join('')}<td><b class="sc-${sFx(anoP([p]))}">${sTxt(anoP([p]))}</b></td></tr>`).join('')}
-    <tr class="tot"><td>Gerência</td>${ms.map((m) => `<td>${cel(ps, m)}</td>`).join('')}<td>${sTxt(anoP(ps))}</td></tr></tbody></table></div>
+    <tr class="tot"><td>Gerência</td>${ms.map((m) => `<td>${cel(ps, m, true)}</td>`).join('')}<td>${sTxt(anoG)}</td></tr></tbody></table></div>
     ${sLeg('<span>Vazio: fora do time no mês</span>' + sLegAg(segAgTotal(ps, ms)))}${ms.some(segParcial) ? `<div class="small muted" style="margin-top:6px">* Mês em andamento (dados até ${dataBR(SEG.ate)}). Não entra na coluna Ano.</div>` : ''}</div>`;
   $('.filtro-chips', corpo).onclick = (e) => { const b = e.target.closest('[data-k]'); if (b) { SEG.evo = b.dataset.k; segIr('evolucao'); } };
 }
@@ -348,7 +354,7 @@ function sCiclos(corpo) {
   const m = SEG.per; const nome = ['1 a 10', '11 a 20', `21 a ${sFimMes(m).slice(8)}`]; const ini = ['01', '11', '21'];
   const tot = [0, 1, 2].map((i) => { let me = 0; let re = 0; let cu = 0; ps.forEach((p) => { const x = segItem('ciclo', p, m); if (x.meta) { me += x.m[i]; re += x.c[i]; cu += Math.min(x.c[i], x.m[i]); } }); return { meta: me, real: re, cump: cu }; });
   const futuro = (i) => `${m}-${ini[i]}` > SEG.ate;
-  corpo.innerHTML = `${sAviso()}${sAvisoAg(ps, ms)}<div class="grade g3">${tot.map((t, i) => { const q = sPct(t.cump, t.meta); return `<div class="card kpi ${futuro(i) ? '' : { ok: 'ok', warn: 'warn', bad: 'bad', na: '' }[sFx(q)]}"><div class="lbl">${i + 1}º ciclo · ${nome[i]}</div><div class="val">${futuro(i) ? '—' : sTxt(q)}</div><div class="pe">${futuro(i) ? 'ainda não começou' : `${t.real} dinâmicas · meta ${t.meta}`}</div></div>`; }).join('')}</div>
+  corpo.innerHTML = `${sAviso()}${sAvisoAg(ps, ms)}<div class="grade g3">${tot.map((t, i) => { const q = sPctT(t.real, t.meta); return `<div class="card kpi ${futuro(i) ? '' : { ok: 'ok', warn: 'warn', bad: 'bad', na: '' }[sFx(q)]}"><div class="lbl">${i + 1}º ciclo · ${nome[i]}</div><div class="val">${futuro(i) ? '—' : sTxt(q)}</div><div class="pe">${futuro(i) ? 'ainda não começou' : `${t.real} dinâmicas · meta ${t.meta}`}</div></div>`; }).join('')}</div>
     <div class="card" style="margin-top:14px"><h3>Ciclo +10 e PMS por pessoa · ${sNomeMes(m)}</h3><div class="cap">O Ciclo +10 conta só dinâmicas. As estáticas entram apenas no PMS.</div><div class="tw"><table class="stab"><thead><tr><th>Pessoa</th>${nome.map((n, i) => `<th>${i + 1}º (${n})</th>`).join('')}<th>Ciclo +10</th><th>Estáticas</th><th>PMS</th></tr></thead><tbody>
     ${ps.map((p) => { const x = segItem('ciclo', p, m); const g = segItem('pms', p, m); return `<tr><td>${sNomeBt(p, sSubPessoa(p, ms))}</td>${[0, 1, 2].map((i) => `<td>${x.m?.[i] ? `<span class="scel sf-${x.c[i] >= x.m[i] ? 'ok' : futuro(i) ? 'na' : x.c[i] ? 'warn' : 'bad'}"><b>${x.c[i]}</b> de ${x.m[i]}${sAg(x.agc[i])}</span>` : x.c[i]}</td>`).join('')}<td>${sCel(x)}</td><td>${est(p, m)}</td><td>${sCel(g)}</td></tr>`; }).join('')}</tbody></table></div>
     <div class="sleg"><span><i class="sb-ok"></i>Ciclo cumprido</span><span><i class="sb-warn"></i>Fez parte</span><span><i class="sb-bad"></i>Não fez nenhuma</span></div></div>`;
@@ -357,17 +363,18 @@ function sCiclos(corpo) {
 /* =====================================================================
    Report: uma página para apresentar, com as partes que a pessoa escolher
    ===================================================================== */
-const SEG_PARTES = { num: 'Números de inspeções', planos: 'Aderência por plano', reg: 'PMS por regional', dia: 'Inspeções por dia', pes: 'Aderência por pessoa', txt: 'Destaques' };
+const SEG_PARTES = { num: 'Números de inspeções', planos: 'Resultado por plano', reg: 'PMS por regional', dia: 'Inspeções por dia', pes: 'Aderência por pessoa', txt: 'Destaques' };
 const segRepLer = () => { try { return JSON.parse(localStorage.getItem('central:seg-report')) || null; } catch { return null; } };
 const segRepGuardar = () => { try { localStorage.setItem('central:seg-report', JSON.stringify(SEG.rep)); } catch { /* sem armazenamento */ } };
 function sMeia(q) {
+  const qa = Math.min(100, q ?? 0);
   const c = Math.PI * 50; const cor = { ok: '#1E8A5A', warn: '#E0A23A', bad: '#C0392B', na: '#C5CFDA' }[sFx(q)];
-  return `<svg viewBox="0 0 120 68" role="img" aria-label="${sTxt(q)}"><path d="M10 60A50 50 0 0 1 110 60" fill="none" stroke="#DDE4EC" stroke-width="12" stroke-linecap="round"/>${q ? `<path d="M10 60A50 50 0 0 1 110 60" fill="none" stroke="${cor}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - q / 100)).toFixed(1)}"/>` : ''}<text x="60" y="60" text-anchor="middle" font-size="24" font-weight="800" fill="#13263B">${sTxt(q)}</text></svg>`;
+  return `<svg viewBox="0 0 120 68" role="img" aria-label="${sTxt(q)}"><path d="M10 60A50 50 0 0 1 110 60" fill="none" stroke="#DDE4EC" stroke-width="12" stroke-linecap="round"/>${q ? `<path d="M10 60A50 50 0 0 1 110 60" fill="none" stroke="${cor}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - qa / 100)).toFixed(1)}"/>` : ''}<text x="60" y="60" text-anchor="middle" font-size="24" font-weight="800" fill="#13263B">${sTxt(q)}</text></svg>`;
 }
 // frases prontas a partir dos números; a pessoa edita como quiser
 function segDestaques(ps, ms) {
-  const v = SEG_PLANOS.map((k) => [SEG_PLANO[k].n, segSoma(k, ps, ms)]).filter((x) => x[1].meta).sort((a, b) => b[1].pct - a[1].pct); if (!v.length) return '';
-  const l = [`Melhor resultado: ${v[0][0]}, com ${v[0][1].pct}%. Maior atenção: ${v[v.length - 1][0]}, com ${v[v.length - 1][1].pct}%.`];
+  const v = SEG_PLANOS.map((k) => [SEG_PLANO[k].n, segSoma(k, ps, ms)]).filter((x) => x[1].meta).sort((a, b) => b[1].tot - a[1].tot); if (!v.length) return '';
+  const l = [`Melhor resultado: ${v[0][0]}, com ${v[0][1].tot}%. Maior atenção: ${v[v.length - 1][0]}, com ${v[v.length - 1][1].tot}%.`];
   const c = [0, 1, 2].map((i) => segJunta(ps.map((p) => segMR('ciclo', p, ms, i)))); if (c[0].meta) { const k = [0, 1, 2].sort((a, b) => c[a].pct - c[b].pct)[0]; l.push(`No Ciclo +10, o ciclo mais fraco foi o ${k + 1}º, com ${c[k].pct}%.`); }
   const z = ps.filter((p) => { const x = segSoma('pms', [p], ms); return x.meta && !x.real; }); if (z.length) l.push(`Sem inspeção no período: ${z.map((p) => p.curto).join(', ')}.`);
   const a = segAgTotal(ps, ms); if (a) l.push(`${a} ${a > 1 ? 'registros aguardam' : 'registro aguarda'} análise no PMS.`);
@@ -384,14 +391,14 @@ function sReport(corpo) {
   const eixo = porMes ? ms : Array.from({ length: Number(sFimMes(SEG.per).slice(8)) }, (_, i) => `${SEG.per}-${String(i + 1).padStart(2, '0')}`);
   const D = Object.fromEntries(eixo.map((k) => [k, [0, 0, 0]])); R.forEach((r) => { const k = porMes ? sYM(r.data) : r.data; if (D[k]) D[k][cls(r)]++; });
   const mx = Math.max(1, ...eixo.map((k) => sSoma(D[k]))); const cor = ['var(--navy-3)', '#7FB8E8', '#E0A23A']; const nm = ['Dinâmicas', 'Estáticas', 'Outras'];
-  const pms = segSoma('pms', ps, ms); const med = segMedia(ps, ms); const semF = (d) => [0, 6].includes(new Date(d + 'T12:00').getDay());
+  const pms = segSoma('pms', ps, ms); const med = segMediaG(ps, ms); const semF = (d) => [0, 6].includes(new Date(d + 'T12:00').getDay());
   const regs = segRegs().map((x) => [x, segSoma('pms', ps.filter((p) => p.regional === x), ms)]).filter((x) => x[1].meta);
   const L = ps.map((p) => [p, segMedia([p], ms)]).filter((x) => x[1] != null).sort((a, b) => b[1] - a[1]);
   const filtro = [SEG.reg && 'Regional ' + SEG.reg, SEG.cargo && SEG_CARGO[SEG.cargo]].filter(Boolean).join(' · ');
   const bl = {
-    num: `<div class="rk"><div><b>${sTxt(pms.pct)}</b><span>Aderência ao PMS (meta ${fmtN(pms.meta)})</span></div><div><b>${fmtN(R.length)}</b><span>Inspeções no PMS</span></div>${nm.map((x, i) => `<div><b>${fmtN(n[i])}</b><span>${x}</span></div>`).join('')}</div>`,
-    planos: `<div><h4>Aderência por plano</h4><div class="rg">${SEG_PLANOS.map((k) => { const t = segSoma(k, ps, ms); return t.meta ? `<div><b>${SEG_PLANO[k].n}</b>${sMeia(t.pct)}<small>${fmtN(t.real)} feitos · meta ${fmtN(t.meta)}</small></div>` : ''; }).join('')}</div></div>`,
-    reg: `<div><h4>PMS por regional</h4><div class="rg">${regs.map(([x, t]) => `<div><b>${esc(x)}</b>${sMeia(t.pct)}<small>${fmtN(t.real)} feitas · meta ${fmtN(t.meta)}</small></div>`).join('')}</div></div>`,
+    num: `<div class="rk"><div><b>${sTxt(pms.tot)}</b><span>Resultado do PMS (meta ${fmtN(pms.meta)})</span></div><div><b>${fmtN(R.length)}</b><span>Inspeções no PMS</span></div>${nm.map((x, i) => `<div><b>${fmtN(n[i])}</b><span>${x}</span></div>`).join('')}</div>`,
+    planos: `<div><h4>Resultado por plano</h4><div class="rg">${SEG_PLANOS.map((k) => { const t = segSoma(k, ps, ms); return t.meta ? `<div><b>${SEG_PLANO[k].n}</b>${sMeia(t.tot)}<small>${fmtN(t.real)} feitos · meta ${fmtN(t.meta)}</small></div>` : ''; }).join('')}</div></div>`,
+    reg: `<div><h4>PMS por regional</h4><div class="rg">${regs.map(([x, t]) => `<div><b>${esc(x)}</b>${sMeia(t.tot)}<small>${fmtN(t.real)} feitas · meta ${fmtN(t.meta)}</small></div>`).join('')}</div></div>`,
     dia: `<div><h4>Inspeções por ${porMes ? 'mês' : 'dia'}</h4><div class="rd">${eixo.map((k) => { const t = sSoma(D[k]); return `<div title="${porMes ? sNomeMes(k) : dataBR(k)}: ${nm.map((x, i) => `${x} ${D[k][i]}`).join(', ')}"><div class="c">${t || ''}${[2, 1, 0].filter((i) => D[k][i]).map((i) => `<i style="height:${(86 * D[k][i]) / mx}px;background:${cor[i]}"></i>`).join('')}</div><span class="${!porMes && semF(k) ? 'z' : ''}">${porMes ? SEG_MES[+k.slice(5) - 1] : +k.slice(8)}</span></div>`; }).join('')}</div><div class="sleg">${nm.map((x, i) => (n[i] ? `<span><i style="background:${cor[i]}"></i>${x}</span>` : '')).join('')}</div></div>`,
     pes: `<div><h4>Aderência por pessoa</h4><div class="rp"><span></span><span class="h">Média</span>${SEG_PLANOS.map((k) => `<span class="h">${SEG_PLANO[k].n}</span>`).join('')}${L.map(([p, q]) => `<span><b>${esc(p.curto)}</b> <span class="muted">${SEG_CARGO[segCargo(p, segUltMes(p, ms))]}</span></span><span class="k m sc-${sFx(q)}">${q}%</span>${SEG_PLANOS.map((k) => { const y = segSoma(k, [p], ms).pct; return `<span class="k sf-${sFx(y)}">${sTxt(y)}</span>`; }).join('')}`).join('')}</div></div>`,
     txt: txt.trim() ? `<div><h4>Destaques</h4><div class="rtx">${esc(txt)}</div></div>` : '',
@@ -401,7 +408,7 @@ function sReport(corpo) {
         <span class="sp" style="display:flex;gap:8px;flex-wrap:wrap">${window.SEG_PREVIA ? '' : `<button class="btn" id="rpdf">${ic('file-type-pdf')} Salvar em PDF</button>`}<button class="btn btn-primario" id="rap">${ic('presentation')} Apresentar</button></span></div></div></div>
     <div class="srep" id="srep"><button class="sx" id="rfe" aria-label="Fechar apresentação">${ic('x')}</button><div class="fol"><header><div><h2>Planos de Segurança</h2><p>${esc(segNomeArea())}${filtro ? ' · ' + esc(filtro) : ''}</p></div><div class="pq"><b>${esc(segNomePer().replace(/^./, (c) => c.toUpperCase()))}</b>${SEG.per.length === 7 && segParcial(SEG.per) ? 'em andamento, ' : ''}dados até ${dataBR(SEG.ate)}${med == null ? '' : ` · média dos planos ${med}%`}</div></header>
       <div class="dn">${tem('num') ? bl.num : ''}${(() => { const col = (ks) => ks.filter((k) => tem(k) && bl[k]).map((k) => bl[k]).join(''); const a = col(['planos', 'dia', 'txt']); const b = col(['reg', 'pes']); return a && b ? `<div class="r2"><div>${a}</div><div>${b}</div></div>` : `<div class="r1">${a || b}</div>`; })()}</div>
-      <footer>Fonte: Ações PMS Realizadas, Jornada de Segurança e Diálogo Semanal de Segurança. Na aderência, o excesso de uma pessoa não cobre a falta de outra.</footer></div></div>`;
+      <footer>Fonte: Ações PMS Realizadas, Jornada de Segurança e Diálogo Semanal de Segurança. Planos e regionais: total feito dividido pela meta. Por pessoa: o que sobra num mês ou ciclo não cobre a falta de outro.</footer></div></div>`;
   const rep = $('#srep', corpo); const fol = $('.fol', rep);
   $$('[data-parte]', corpo).forEach((c) => { c.onchange = () => { SEG.rep.fora = $$('[data-parte]', corpo).filter((x) => !x.checked).map((x) => x.dataset.parte); segRepGuardar(); segIr('report'); }; });
   $('#rtxt', corpo).onchange = (e) => { SEG.rep.txt[chave] = e.target.value; segRepGuardar(); segIr('report'); };
