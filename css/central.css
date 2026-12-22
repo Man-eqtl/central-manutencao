@@ -269,7 +269,7 @@ tr.sel td { background: #EEF5FD !important; }
 .bcard { background: #fff; border-radius: var(--radius); border: 1px solid var(--line-2); box-shadow: var(--shadow); overflow: hidden; cursor: pointer; transition: transform .3s var(--ease), box-shadow .3s var(--ease); display: flex; flex-direction: column; }
 .bcard:hover { transform: translateY(-4px); box-shadow: var(--shadow-up); }
 .bcard .top { background: linear-gradient(120deg, var(--navy-3), #24577F); color: #fff; padding: 12px 16px; display: flex; gap: 12px; align-items: center; }
-.bcard .rk { width: 32px; height: 32px; border-radius: 50%; background: var(--gold); color: var(--navy-2); font-weight: 800; display: grid; place-items: center; flex: none; }
+.bcard .rk { width: 32px; height: 32px; border-radius: 50%; background: var(--gold); color: var(--navy-2); font-weight: 800; display: grid; place-items: center; flex: none; grid-template-columns: none; gap: 0; }
 .bcard .nm { font-weight: 700; font-size: 16px; line-height: 1.15; }
 .bcard .rs { font-size: 12px; color: #C9DAEB; margin-top: 2px; }
 .bcard .corpo { padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
@@ -293,7 +293,7 @@ tr.det > td { background: #FAFCFE; white-space: normal; padding: 14px 16px; }
 .top-list { display: flex; flex-direction: column; gap: 4px; }
 .top-item { display: grid; grid-template-columns: 28px 1fr auto; gap: 10px; align-items: center; padding: 8px 6px; border-radius: 10px; cursor: pointer; transition: background .2s; }
 .top-item:hover { background: var(--surface-2); }
-.top-item .rk { width: 26px; height: 26px; border-radius: 50%; background: var(--navy); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+.top-item .rk { width: 26px; height: 26px; border-radius: 50%; background: var(--navy); color: #fff; font-size: 12px; font-weight: 700; display: grid; place-items: center; grid-template-columns: none; gap: 0; }
 .top-item .t { font-weight: 600; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-item .s { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-item .v { font-weight: 800; color: var(--bad); white-space: nowrap; }
