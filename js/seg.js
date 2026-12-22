@@ -489,7 +489,14 @@ function segEditar(p) {
     <div class="campo"><label>Cargo e desde quando</label><div id="pcs">${v.cargos.map(lc).join('')}</div><button class="link-btn" id="pmais" style="align-self:flex-start">Mudou de cargo? Adicionar linha</button></div>
     <div class="campo"><label for="po">Observação</label><input class="input" id="po" maxlength="160" value="${esc(v.obs || '')}"></div>
     ${novo ? '<div class="small muted">Depois de salvar, um administrador precisa subir as três bases de novo para trazer os registros desta pessoa.</div>' : ''}`,
-  rodape: '<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="pok">Salvar</button>' });
+  rodape: `${!novo && segAdm() ? `<button class="btn btn-perigo" id="pdel" style="margin-right:auto">${ic('trash')} Excluir</button>` : ''}<button class="btn" data-fechar>Cancelar</button><button class="btn btn-primario" id="pok">Salvar</button>` });
+  // excluir: só o administrador (o banco também confere)
+  const del = $('#pdel', m); if (del) del.onclick = async () => {
+    const n = SEG.d.registros.filter((r) => r.pessoa === p.id).length;
+    if (!await confirmar(`Excluir <b>${esc(p.nome)}</b> do painel? ${n ? `${n > 1 ? `Os ${fmtN(n)} registros saem` : 'O registro sai'} de todos os meses e o resultado do ano muda.` : 'Não há registros no painel.'}<br><br>Se a pessoa só saiu da equipe, cancele e preencha <b>Último mês no time</b>: assim o histórico fica.`, { ok: 'Excluir', perigo: true })) return;
+    const { error } = await sb.rpc('seg_excluir_pessoa', { p_id: p.id }); if (error) return toast(erroMsg(error), 'erro');
+    toast('Pessoa excluída.'); await segCarregar(true); segIr('equipe');
+  };
   $('#pmais', m).onclick = () => $('#pcs', m).insertAdjacentHTML('beforeend', lc());
   $('#pb', m).onchange = (e) => { if (REGIONAL_DA_BASE[e.target.value]) $('#pr', m).value = REGIONAL_DA_BASE[e.target.value]; };
   $('#pok', m).onclick = async () => {
