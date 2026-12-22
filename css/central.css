@@ -435,3 +435,15 @@ table.t-rank td { vertical-align: middle; }
   .org-acoes .btn { flex: 1; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) { .org-item > .cartao { outline: 2px dashed var(--line); } }
+
+/* filtro com várias escolhas (Reclamações: regional, base e controller) */
+.input.msel { display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; cursor: pointer; font: inherit; font-size: 13px; width: 100%; }
+.input.msel span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.input.msel .ti { flex: none; font-size: 14px; color: var(--ink-3); }
+.msel-pop { position: fixed; z-index: 60; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 34px -12px rgba(11, 34, 56, .35); padding: 8px; max-width: 320px; animation: aparecer .15s ease both; }
+.msel-lista { max-height: 280px; overflow: auto; display: flex; flex-direction: column; }
+.msel-lista .check { padding: 6px 8px; border-radius: 8px; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.msel-lista .check:hover { background: var(--surface-2); }
+.msel-rodape { display: flex; gap: 6px; justify-content: flex-end; border-top: 1px solid var(--line-2); margin-top: 6px; padding-top: 8px; }
+.cab-modulo .input.msel { padding: 7px 9px; font-size: 13px; }
+.cab-modulo .input.msel.ativo { border-color: var(--navy-3); background: var(--sky-soft); color: var(--navy-2); font-weight: 600; }

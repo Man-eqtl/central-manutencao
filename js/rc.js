@@ -3,7 +3,9 @@
    ===================================================================== */
 'use strict';
 
-const RC = { dados: null, cfg: null, f: { controller: '', base: '', status: 'abertas', prazo: '', grupo: '', mes: '', ano: '', q: '' },
+// regional, base e controller aceitam várias escolhas (listas vazias = todos)
+const RC_F0 = () => ({ regional: [], controller: [], base: [], status: 'abertas', prazo: '', grupo: '', mes: '', ano: '', q: '' });
+const RC = { dados: null, cfg: null, f: RC_F0(),
   tab: { pag: 0, ord: 'dias_restantes', dir: 1 }, cls: { modo: 'sem', sel: new Set(), pag: 0 } };
 const ST_COR = { 'Atrasada': '#C0392B', 'Pendente no prazo': '#7FB8E8', 'Respondida no prazo': '#1E8A5A', 'Respondida fora do prazo': '#D9961A' };
 const ST_ORDEM = ['Atrasada', 'Pendente no prazo', 'Respondida fora do prazo', 'Respondida no prazo'];
@@ -89,7 +91,8 @@ const mesNome = (ym) => { if (!ym) return '—'; const [a, m] = ym.split('-'); r
 
 function filtrar(lista, { semStatus = false } = {}) {
   const f = RC.f; const q = norm(f.q);
-  return lista.filter((n) => (!f.controller || n.controller === f.controller) && (!f.base || n.base === f.base)
+  const tem = (l, v) => !l.length || l.includes(v);
+  return lista.filter((n) => tem(f.regional, n.regional || 'Sem regional') && tem(f.controller, n.controller) && tem(f.base, n.base)
     && (semStatus || !f.status || (f.status === 'abertas' ? n.aberta : f.status === 'FINL' ? n.status === 'FINL' : f.status === 'CANC' ? n.status === 'CANC' : true))
     && (semStatus || !f.prazo || n.status_rc === f.prazo)
     && (!f.grupo || (n.tipo_grupo || 'Sem tipo') === f.grupo) && (!f.mes || n.mes_resp === f.mes) && (!f.ano || n.ano === f.ano)
@@ -97,12 +100,23 @@ function filtrar(lista, { semStatus = false } = {}) {
 }
 function opcoes(lista, campo) { return [...new Set(lista.map((n) => n[campo]).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b), 'pt-BR')); }
 
-function filtrosHTML(campos = ['controller', 'base', 'status', 'prazo', 'grupo', 'mes', 'ano']) {
-  const d = RC.dados; const f = RC.f;
+// lista com caixinhas: escolhe uma ou várias opções; aplica ao fechar
+function mselHTML(id, rot, ops, vals, todos) {
+  const nomes = ops.filter(([v]) => vals.includes(v)).map(([, t]) => t);
+  const txt = !nomes.length ? todos : nomes.length <= 2 ? nomes.join(', ') : `${nomes.length} ${rot.toLowerCase().replace(/l$/, 'is').replace(/([^s])$/, '$1s')}`;
+  return `<div class="campo"><label>${rot}</label><button type="button" class="input msel ${vals.length ? 'ativo' : ''}" data-m="${id}" title="${esc(nomes.join(', ') || todos)}"><span>${esc(txt)}</span>${ic('chevron-down')}</button>
+    <template data-ops="${id}">${ops.map(([v, t]) => `<label class="check"><input type="checkbox" value="${esc(v)}" ${vals.includes(v) ? 'checked' : ''}> ${esc(t)}</label>`).join('')}</template></div>`;
+}
+function filtrosHTML(campos = ['regional', 'controller', 'base', 'status', 'prazo', 'grupo', 'mes', 'ano']) {
+  const f = RC.f;
+  // as opções de base e de controller seguem a regional (e a base) escolhida
+  const d = RC.dados; const dReg = d.filter((n) => !f.regional.length || f.regional.includes(n.regional || 'Sem regional'));
+  const dBase = dReg.filter((n) => !f.base.length || f.base.includes(n.base));
   const sel = (id, rot, ops, val, todos = 'Todos') => `<div class="campo"><label>${rot}</label><select class="input ${val ? 'ativo' : ''}" data-f="${id}"><option value="">${todos}</option>${ops.map(([v, t]) => `<option value="${esc(v)}" ${String(val) === String(v) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>`;
   const m = {
-    controller: sel('controller', 'Controller', opcoes(d, 'controller').map((x) => [x, titulo(x)]), f.controller),
-    base: sel('base', 'Base', opcoes(d, 'base').map((x) => [x, x]), f.base, 'Todas'),
+    regional: mselHTML('regional', 'Regional', [...new Set(d.map((n) => n.regional || 'Sem regional'))].sort().map((x) => [x, x === 'Sem regional' ? x : 'Regional ' + x]), f.regional, 'Todas'),
+    controller: mselHTML('controller', 'Controller', [...new Set([...opcoes(dBase, 'controller'), ...f.controller])].sort((a, b) => a.localeCompare(b, 'pt-BR')).map((x) => [x, titulo(x)]), f.controller, 'Todos'),
+    base: mselHTML('base', 'Base', [...new Set([...opcoes(dReg, 'base'), ...f.base])].sort((a, b) => a.localeCompare(b, 'pt-BR')).map((x) => [x, x]), f.base, 'Todas'),
     status: sel('status', 'Status da nota', [['abertas', 'Abertas (ATIV)'], ['FINL', 'Finalizadas (FINL)'], ['CANC', 'Canceladas (CANC)']], f.status, 'Todas'),
     prazo: sel('prazo', 'Prazo', ST_ORDEM.map((x) => [x, x]), f.prazo),
     grupo: sel('grupo', 'Tipo', [...opcoes(d, 'tipo_grupo').map((x) => [x, x]), ['Sem tipo', 'Sem tipo']], f.grupo),
@@ -113,7 +127,44 @@ function filtrosHTML(campos = ['controller', 'base', 'status', 'prazo', 'grupo',
 }
 function ligarFiltros(raiz, redesenhar) {
   $$('[data-f]', raiz).forEach((s) => { s.onchange = () => { RC.f[s.dataset.f] = s.value; RC.tab.pag = 0; redesenhar(); }; });
-  const l = $('#limpar', raiz); if (l) l.onclick = () => { RC.f = { controller: '', base: '', status: 'abertas', prazo: '', grupo: '', mes: '', ano: '', q: '' }; redesenhar(); };
+  $$('[data-m]', raiz).forEach((b) => { b.onclick = (e) => { e.stopPropagation(); abrirMsel(b, raiz, redesenhar); }; });
+  const l = $('#limpar', raiz); if (l) l.onclick = () => { RC.f = RC_F0(); redesenhar(); };
+}
+// janelinha de caixinhas abaixo do botão (fica por cima da barra de filtros); usada também no jurídico
+function abrirMselGen(btn, opsHTML, iniciais, aoAplicar) {
+  document.querySelector('.msel-pop')?.remove();
+  const pop = document.createElement('div'); pop.className = 'msel-pop';
+  pop.innerHTML = `<div class="msel-lista">${opsHTML}</div><div class="msel-rodape"><button type="button" class="btn btn-mini" data-x="todos">Todas</button><button type="button" class="btn btn-mini" data-x="nenhum">Limpar</button><button type="button" class="btn btn-primario btn-mini" data-x="ok">Aplicar</button></div>`;
+  document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect();
+  pop.style.minWidth = Math.max(r.width, 200) + 'px';
+  pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+  pop.style.top = (r.bottom + 4) + 'px';
+  const inicial = JSON.stringify(iniciais);
+  const fechar = () => { document.removeEventListener('mousedown', fora, true); pop.remove(); };
+  const aplicar = () => { fechar(); const vals = $$('input:checked', pop).map((c) => c.value); if (JSON.stringify(vals) !== inicial) aoAplicar(vals); };
+  const fora = (e) => { if (!pop.contains(e.target)) aplicar(); };
+  pop.onclick = (e) => {
+    const x = e.target.closest('[data-x]'); if (!x) return;
+    if (x.dataset.x === 'ok') return aplicar();
+    $$('input', pop).forEach((c) => { c.checked = x.dataset.x === 'todos'; });
+  };
+  pop.onkeydown = (e) => { if (e.key === 'Enter') aplicar(); if (e.key === 'Escape') fechar(); };
+  setTimeout(() => document.addEventListener('mousedown', fora, true));
+  $('input', pop)?.focus();
+}
+function abrirMsel(btn, raiz, redesenhar) {
+  const id = btn.dataset.m;
+  abrirMselGen(btn, $(`template[data-ops="${id}"]`, raiz).innerHTML, RC.f[id], (vals) => {
+    RC.f[id] = vals;
+    // trocou a regional: tira as bases e controllers que ficaram de fora dela
+    if (id === 'regional' && vals.length) {
+      const ok = RC.dados.filter((n) => vals.includes(n.regional || 'Sem regional'));
+      RC.f.base = RC.f.base.filter((b) => ok.some((n) => n.base === b));
+      RC.f.controller = RC.f.controller.filter((c) => ok.some((n) => n.controller === c));
+    }
+    RC.tab.pag = 0; redesenhar();
+  });
 }
 
 /* ---------- casca do módulo ---------- */
@@ -180,7 +231,9 @@ function rcNumeros() {
 }
 function textoRc() {
   const f = RC.f; const m = rcNumeros(); const a = rcAnterior();
-  const onde = [f.base ? `Base ${f.base}` : 'Todas as bases', f.controller ? `controller ${titulo(f.controller)}` : '', f.grupo ? `tipo ${f.grupo}` : ''].filter(Boolean).join(' · ');
+  const e = (l) => (l.length > 1 ? l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1] : l[0]);
+  const onde = [f.regional.length ? `Regional ${e(f.regional)}` : '', f.base.length ? `Base ${e(f.base)}` : f.regional.length ? '' : 'Todas as bases',
+    f.controller.length ? `controller ${e(f.controller.map(titulo))}` : '', f.grupo ? `tipo ${f.grupo}` : ''].filter(Boolean).join(' · ');
   return [`*Reclamações de clientes · ${dataBR(RC.cfg.hoje || hojeISO())}*`, onde, '',
     `Atrasadas: *${fmtN(m.atras)}*${sinalWhats(a ? m.atras - a.atras : null)}`,
     `Pendentes no prazo: *${fmtN(m.noPrazo)}*${sinalWhats(a ? m.noPrazo - a.noPrazo : null)}`, '',
@@ -272,7 +325,7 @@ async function rcPeriodo(corpo) {
     const ent = meses.map((m) => F.filter((n) => n.mes_criada === m).length);
     const tempo = meses.map((m) => { const l = resp.filter((n) => n.mes_resp === m && n.criada_em && n.respondida_em); return l.length ? Math.round(l.reduce((s, n) => s + (new Date(n.respondida_em) - new Date(n.criada_em)) / 864e5, 0) / l.length) : null; });
     const totP = noP.reduce((a, b) => a + b, 0); const totF = fora.reduce((a, b) => a + b, 0);
-    corpo.innerHTML = filtrosHTML(['controller', 'base', 'grupo', 'ano']) + `
+    corpo.innerHTML = filtrosHTML(['regional', 'controller', 'base', 'grupo', 'ano']) + `
       <div class="grade g4">${kpi('Respondidas em 12 meses', 'mail-check', totP + totF, `${fmtN(totP)} no prazo · ${fmtN(totF)} fora`)}
         ${kpi('No prazo (12 meses)', 'circle-check', totP + totF ? Math.round((100 * totP) / (totP + totF)) : 0, 'das respondidas', 'navy', '%')}
         ${kpi('Entradas em 12 meses', 'inbox', ent.reduce((a, b) => a + b, 0), 'notas criadas no período')}
@@ -324,7 +377,7 @@ async function rcControllers(corpo) {
       return { c, bases: [...new Set(l.map((n) => n.base))], ab: ab.length, at: at.length, velho: Math.max(0, ...at.map((n) => -n.dias_restantes)), sem: ab.filter((n) => !n.tipo).length, fe: fe.length, np, lista: ab };
     }).sort((a, b) => b.at - a.at || b.ab - a.ab);
     const mx = Math.max(1, ...linhas.map((x) => x.ab));
-    corpo.innerHTML = filtrosHTML(['base', 'grupo', 'ano']) + `<div class="grade g3">${linhas.map((x, i) => `
+    corpo.innerHTML = filtrosHTML(['regional', 'base', 'grupo', 'ano']) + `<div class="grade g3">${linhas.map((x, i) => `
       <div class="card entra" style="--i:${i}">
         <div style="display:flex;gap:12px;align-items:center"><div class="avatar" style="width:42px;height:42px">${esc(iniciais(titulo(x.c)))}</div>
           <div style="flex:1;min-width:0"><b style="font-size:15px">${i + 1}º · ${esc(titulo(x.c))}</b><div class="small muted">${esc(x.bases.join(', '))}</div></div>
@@ -342,7 +395,7 @@ async function rcControllers(corpo) {
         const m = abrirModal({ titulo: 'Cobrança · ' + titulo(x.c), icone: 'brand-whatsapp', corpo: `<textarea class="input" style="min-height:300px;font-family:Consolas,monospace;font-size:12.5px">${esc(texto)}</textarea>`, rodape: '<button class="btn" data-fechar>Fechar</button><button class="btn btn-verde" id="cp">' + ic('copy') + ' Copiar</button>' });
         $('#cp', m).onclick = async () => toast(await copiar($('textarea', m).value) ? 'Mensagem copiada. É só colar no WhatsApp.' : 'Não consegui copiar.');
       }
-      if (vr) { RC.f.controller = vr.dataset.ver; RC.f.status = 'abertas'; location.hash = '#/rc/notas'; }
+      if (vr) { RC.f.controller = [vr.dataset.ver]; RC.f.status = 'abertas'; location.hash = '#/rc/notas'; }
     };
   };
   desenhar();
@@ -371,7 +424,7 @@ async function rcClassificar(corpo) {
     l = filtrar(l, { semStatus: true }).sort((a, b) => (a.dias_restantes ?? 999) - (b.dias_restantes ?? 999));
     const pags = Math.max(1, Math.ceil(l.length / P)); if (c.pag >= pags) c.pag = pags - 1;
     const pg = l.slice(c.pag * P, (c.pag + 1) * P);
-    corpo.innerHTML = filtrosHTML(['controller', 'base']) + `
+    corpo.innerHTML = filtrosHTML(['regional', 'controller', 'base']) + `
       <div class="card" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:64px;z-index:5">
         <div class="filtro-chips">${[['sem', 'Abertas sem tipo'], ['semtodas', 'Todas sem tipo'], ['abertas', 'Todas as abertas']].map(([k, t]) => `<button class="fchip ${c.modo === k ? 'on' : ''}" data-modo="${k}">${t}</button>`).join('')}</div>
         <span class="small muted">${fmtN(l.length)} notas · ${c.sel.size} marcadas</span>

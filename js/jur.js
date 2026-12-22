@@ -85,7 +85,22 @@ function compDe(x, ref) {
 }
 // itens do tipo escolhido (e da base do filtro, se houver)
 const jDoTipo = (l, k = JUR.tipo) => l.filter((x) => x.k === k);
-const jVis = (k = JUR.tipo) => JUR.itens.filter((x) => x.k === k && (!JUR.base || x.base === JUR.base));
+// filtro de regional e de bases (várias escolhas; vazio = todas)
+JUR.reg = []; JUR.base = [];
+function jBasesSel() {
+  if (JUR.base.length) return JUR.base;
+  if (JUR.reg.length) return [...BASES.filter((b) => JUR.reg.includes(REGIONAL_DA_BASE[b])), ...(JUR.reg.includes('Sem regional') ? ['Sem base'] : [])];
+  return null;
+}
+const jOk = (b) => { const s = jBasesSel(); return !s || s.includes(b); };
+const jFiltrado = () => !!jBasesSel();
+const juntar = (l) => (l.length > 1 ? l.slice(0, -1).join(', ') + ' e ' + l[l.length - 1] : l[0]);
+function jOnde() {
+  if (JUR.base.length) return (JUR.base.length > 1 ? 'Bases ' : 'Base ') + juntar(JUR.base);
+  if (JUR.reg.length) return (JUR.reg.length > 1 ? 'Regionais ' : 'Regional ') + juntar(JUR.reg);
+  return 'Todas as bases';
+}
+const jVis = (k = JUR.tipo) => JUR.itens.filter((x) => x.k === k && jOk(x.base));
 
 // métricas de uma lista de itens de UM tipo
 function jM(l) {
@@ -110,7 +125,7 @@ function kpiTxt(lbl, icone, valor, pe, cls = '', extra = '') { return `<div clas
    bases visíveis (ou só a base do filtro). Sem dia anterior, não há seta. */
 function jAnterior(k = JUR.tipo) {
   const ref = jRef(); const [kp, kv] = k === 'of' ? ['op', 'ov'] : ['pp', 'pv'];
-  const hs = (JUR.hist || []).filter((h) => h.data && String(h.data).slice(0, 10) < ref && (!JUR.base || h.base === JUR.base));
+  const hs = (JUR.hist || []).filter((h) => h.data && String(h.data).slice(0, 10) < ref && jOk(h.base));
   if (!hs.length) return null;
   const dia = hs.reduce((a, h) => (String(h.data).slice(0, 10) > a ? String(h.data).slice(0, 10) : a), '');
   const doDia = hs.filter((h) => String(h.data).slice(0, 10) === dia);
@@ -120,7 +135,7 @@ function jAnterior(k = JUR.tipo) {
 function textoWhats() {
   const t = T(); const m = jM(jVis()); const a = jAnterior();
   const vN = t.vN[0].toUpperCase() + t.vN.slice(1);
-  return [`*${t.nome} · ${dataBR(jRef())}*`, JUR.base ? `Base ${JUR.base}` : 'Todas as bases', '',
+  return [`*${t.nome} · ${dataBR(jRef())}*`, jOnde(), '',
     `Pendentes: *${fmtN(m.pend)}*${sinalWhats(a ? m.pend - a.pend : null)}`,
     `${vN}: *${fmtN(m.venc)}*${sinalWhats(a ? m.venc - a.venc : null)}`, '',
     a ? `_Variação em relação ao fechamento de ${dataBR(a.dia)}._` : '_Ainda não há um dia anterior guardado para comparar._'].join('\n');
@@ -129,7 +144,7 @@ const secao = (icone, txt, extra = '') => `<div class="secao-titulo">${ic(icone)
 
 /* ---------- casca: cabeçalho, escolha do tipo e abas ---------- */
 function cartoesTipo() {
-  const base = JUR.itens.filter((x) => !JUR.base || x.base === JUR.base);
+  const base = JUR.itens.filter((x) => jOk(x.base));
   return `<div class="jtipos">${['par', 'of'].map((k) => {
     const t = TIPOS[k]; const m = jM(jDoTipo(base, k)); const on = k === JUR.tipo;
     return `<button class="jtipo ${on ? 'on' : ''}" data-tipo="${k}" style="--tc:${t.cor};--tf:${t.fundo}">
@@ -139,6 +154,23 @@ function cartoesTipo() {
         <div><b class="v">${fmtN(m.venc)}</b><span>${m.venc === 1 ? t.v1 : t.vN}</span></div>
         ${k === 'of' ? `<div><b class="v">${reaisC(m.multa)}</b><span>em multa</span></div>` : `<div><b>${fmtN(m.semComp)}</b><span>sem compromisso</span></div>`}</div></button>`;
   }).join('')}</div>`;
+}
+// botões Regional e Base do cabeçalho (cada um aceita várias escolhas)
+function jFiltroBotoes() {
+  const regs = [...new Set(JUR.itens.map((x) => REGIONAL_DA_BASE[x.base] || 'Sem regional'))].sort();
+  const bases = [...BASES, 'Sem base'].filter((b) => JUR.itens.some((x) => x.base === b) && (!JUR.reg.length || JUR.reg.includes(REGIONAL_DA_BASE[b] || 'Sem regional')));
+  const txt = (l, rot, todos, nome = (v) => v) => (!l.length ? todos : l.length <= 2 ? l.map(nome).join(', ') : `${l.length} ${rot}`);
+  const bt = (id, rot, l, todos, nome) => `<div class="campo" style="margin:0;min-width:170px"><label class="small muted">${rot}</label><button type="button" class="input msel ${l.length ? 'ativo' : ''}" data-jm="${id}"><span>${esc(txt(l, id === 'reg' ? 'regionais' : 'bases', todos, nome))}</span>${ic('chevron-down')}</button></div>`;
+  JUR._ops = { reg: regs.map((r) => [r, r === 'Sem regional' ? r : 'Regional ' + r]), base: bases.map((b) => [b, b]) };
+  return bt('reg', 'Regional', JUR.reg, 'Todas', (r) => (r === 'Sem regional' ? r : 'Regional ' + r)) + bt('base', 'Base', JUR.base, 'Todas');
+}
+function jAbrirFiltro(btn) {
+  const id = btn.dataset.jm; const vals = id === 'reg' ? JUR.reg : JUR.base;
+  const html = JUR._ops[id].map(([v, t]) => `<label class="check"><input type="checkbox" value="${esc(v)}" ${vals.includes(v) ? 'checked' : ''}> ${esc(t)}</label>`).join('');
+  abrirMselGen(btn, html, vals, (novos) => {
+    if (id === 'reg') { JUR.reg = novos; if (novos.length) JUR.base = JUR.base.filter((b) => novos.includes(REGIONAL_DA_BASE[b] || 'Sem regional')); } else JUR.base = novos;
+    Object.values(JUR.t).forEach((x) => { x.pag = 0; }); rotear();
+  });
 }
 Rotas.jur = async function jur(alvo, partes) {
   if (!nivelDe('juridico')) { location.hash = '#/'; return; }
@@ -160,7 +192,7 @@ Rotas.jur = async function jur(alvo, partes) {
   alvo.innerHTML = `<div class="cab-modulo entra"><div class="logo" style="--cor:${esc(s?.cor || '#7B57B2')}">${ic(s?.icone || 'gavel')}</div>
       <div><h1>Pareceres e obrigações de fazer</h1><div class="sub">Gerência de Manutenção · posição de ${dataBR(jRef())}${quando ? ' · bases atualizadas em ' + dataHoraBR(quando) : ' · nenhuma base enviada ainda'}</div></div>
       <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
-        <div class="campo" style="margin:0;min-width:180px"><select class="input" id="jbase" style="padding:7px 9px"><option value="">Todas as bases</option>${[...BASES, 'Sem base'].filter((b) => JUR.itens.some((x) => x.base === b)).map((b) => `<option ${JUR.base === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div>
+        ${jFiltroBotoes()}
         <button class="btn btn-mini" id="jrec" title="Baixa tudo do banco de novo">${ic('refresh')}</button>
         <span class="tag ${jAdmin() ? 't-gold' : jNivel() === 'editar' ? 't-blue' : 't-ok'}">${NIVEL_NOME[jNivel()]}${JUR.info.bases ? ' · ' + esc(JUR.info.bases.join(', ')) : ''}</span></div></div>
     ${analise && JUR.itens.length ? cartoesTipo() : ''}
@@ -172,7 +204,7 @@ Rotas.jur = async function jur(alvo, partes) {
     JUR.tipo = b.dataset.tipo; try { localStorage.setItem('jur:tipo', JUR.tipo); } catch (er) { /* ok */ }
     rotear();
   });
-  $('#jbase').onchange = (e) => { JUR.base = e.target.value; Object.values(JUR.t).forEach((x) => { x.pag = 0; }); rotear(); };
+  $$('[data-jm]', alvo).forEach((b) => { b.onclick = (e) => { e.stopPropagation(); jAbrirFiltro(b); }; });
   $('#jrec').onclick = async () => { await jurCarregar('tudo'); toast('Bases recarregadas.'); rotear(); };
   const corpo = $('#j-corpo');
   if (!JUR.itens.length && analise) {
@@ -233,7 +265,7 @@ function tabelaAtrasados(l) {
 }
 async function jGeral(corpo) {
   const t = T(); const l = jVis(); const m = jM(l);
-  corpo.innerHTML = `${secao(t.icone, t.nome, JUR.base ? 'base ' + esc(JUR.base) : 'todas as bases').replace(/<\/div>$/, botoesWhats('sec-btn') + '</div>')}<div class="grade g4">${kpisTipo(m)}</div>
+  corpo.innerHTML = `${secao(t.icone, t.nome, esc(jOnde())).replace(/<\/div>$/, botoesWhats('sec-btn') + '</div>')}<div class="grade g4">${kpisTipo(m)}</div>
     ${secao('calendar-check', 'Compromissos de entrega', 'datas prometidas pelos responsáveis para ' + t.varios + ' pendentes')}<div class="grade g4">${kpisComp(m)}</div>
     <div class="card entra" style="margin-top:14px"><h3>${t.curto} ${t.vN} por base</h3><div class="cap">Quantidade por faixa de atraso. O nome abaixo da base é o responsável.</div>${graficoBases(l)}</div>
     <div class="card entra" id="jtop" style="margin-top:14px">${JUR.tipo === 'of'
@@ -490,7 +522,7 @@ async function jFila(corpo) {
 /* ---------- evolução (do tipo escolhido) ---------- */
 async function jEvolucao(corpo) {
   const t = T(); const of = JUR.tipo === 'of';
-  const rb = resumoBasesJ().filter((x) => !JUR.base || x.b === JUR.base);
+  const rb = resumoBasesJ().filter((x) => jOk(x.b));
   const ref = jRef();
   const meses = []; { const [a, mm] = ref.split('-').map(Number); for (let i = 11; i >= 0; i--) { const d = new Date(a, mm - 1 - i, 1); meses.push(d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0')); } }
   corpo.innerHTML = `${secao(t.icone, `Evolução · ${t.nome}`)}
@@ -502,7 +534,7 @@ async function jEvolucao(corpo) {
     <div class="grade g2" style="margin-top:14px"><div class="card entra"><h3>${t.curto} pendentes e ${t.vN} por dia</h3><div class="cap">Uma marca por dia em que as bases foram atualizadas</div><div class="graf"><canvas id="je1"></canvas></div></div>
       <div class="card entra">${of ? '<h3>Multa atualizada em aberto por dia</h3><div class="cap">Soma da multa das obrigações pendentes</div>' : '<h3>Pareceres entregues no prazo, por mês</h3><div class="cap">Concluídos até a data limite e depois dela</div>'}<div class="graf"><canvas id="je2"></canvas></div></div></div>
     <div class="card entra" style="margin-top:14px"><h3>${t.curto}: entradas x ${of ? 'cumprimentos' : 'entregas'} por mês</h3><div class="cap">${of ? 'Cadastradas e cumpridas' : 'Criados e concluídos'} em cada mês</div><div class="graf"><canvas id="je3"></canvas></div></div>`;
-  const hs = (JUR.hist || []).filter((h) => !JUR.base || h.base === JUR.base);
+  const hs = (JUR.hist || []).filter((h) => jOk(h.base));
   const dias = [...new Set(hs.map((h) => h.data))].sort();
   const soma = (d, k) => hs.filter((h) => h.data === d).reduce((s, h) => s + Number(h[k] || 0), 0);
   const lin = (nome, dados, cor) => ({ label: nome, data: dados, borderColor: cor, backgroundColor: cor, tension: 0.3, pointRadius: 4, pointBorderColor: '#fff', pointBorderWidth: 2 });
