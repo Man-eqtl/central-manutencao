@@ -352,15 +352,59 @@ const bhVar = (v) => `${v > 0.005 ? '▲ ' : v < -0.005 ? '▼ ' : ''}${sg(v)}`;
 function bhAbaGraficos(aba, D, C, X) {
   aba.innerHTML = `
     <div class="card bh-ev" id="bh-g-evol"></div>
-    <div class="card mt bh-ev" id="bh-g-proj"></div>`;
+    <div class="card mt bh-ev" id="bh-g-proj"></div>
+    <div class="bh-g-dupla mt">
+      <div class="card bh-ev" id="bh-g-faixas"></div>
+      <div class="card bh-ev" id="bh-g-top"></div>
+    </div>`;
   const desenha = () => {
     bhGraficoEvolucao(aba.querySelector('#bh-g-evol'), X.posicoes, C.escopo, X.escopoTxt);
     bhGraficoProjecao(aba.querySelector('#bh-g-proj'), D, C, X.escopoTxt);
   };
+  bhGraficoFaixas(aba.querySelector('#bh-g-faixas'), D, C);
+  bhGraficoTop(aba.querySelector('#bh-g-top'), D, C, X.recarregar);
   desenha();
   // só redesenha se a largura mudar de verdade (no celular a barra do navegador dispara resize)
   BH.redimGraf = () => { const g = aba.querySelector('.bh-ev-plot'); if (aba.isConnected && g && Number(g.dataset.w) !== g.clientWidth) desenha(); };
   if (!BH.ouveRedim) { BH.ouveRedim = true; let t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => BH.redimGraf?.(), 200); }); }
+}
+
+/* 3) quantas pessoas em cada faixa de saldo, hoje e depois das folgas */
+function bhGraficoFaixas(el, D, C) {
+  const el20 = D.elevado || 20;
+  const F = [
+    { rot: 'Negativo', ok: (v) => v < -0.005 },
+    { rot: 'Até 10h', ok: (v) => v >= -0.005 && v < 10 },
+    { rot: `10h a ${fmtN(el20)}`, ok: (v) => v >= 10 && v < el20 },
+    { rot: `${fmtN(el20)} a 40h`, ok: (v) => v >= el20 && v < Math.max(40, el20 + 1) },
+    { rot: `${fmtN(Math.max(40, el20 + 1))} ou mais`, ok: (v) => v >= Math.max(40, el20 + 1) },
+  ].map((f) => ({ ...f, agora: C.P.filter((p) => f.ok(p.saldo_atual)), apos: C.P.filter((p) => f.ok(p.apos)) }));
+  const max = Math.max(1, ...F.flatMap((f) => [f.agora.length, f.apos.length]));
+  const nomes = (l) => l.length ? l.slice(0, 12).map((p) => nomeBonito(p.nome)).join(', ') + (l.length > 12 ? ` e mais ${l.length - 12}` : '') : 'ninguém';
+  el.innerHTML = `<div class="bh-ev-cab"><div><h3>Pessoas por faixa de saldo</h3><div class="small muted">Hoje e depois das folgas do período · ${C.P.length} pessoas</div></div></div>
+    <div class="bh-leg"><span><i style="background:#7FB8E8"></i>Hoje</span><span><i style="background:#1A4468"></i>Após as folgas</span></div>
+    <div class="bh-faixas">${F.map((f) => `<div class="bh-faixa">
+      <div class="bh-faixa-barras">
+        ${[['agora', '#7FB8E8', 'Hoje'], ['apos', '#1A4468', 'Após as folgas']].map(([k, cor, r]) => `<div class="bh-faixa-col" title="${esc(`${f.rot} · ${r}: ${f[k].length} pessoa(s)
+${nomes(f[k])}`)}">
+          <span class="bh-faixa-n">${f[k].length}</span><div class="bh-faixa-b" style="height:${(f[k].length / max) * 100}%;background:${cor}"></div></div>`).join('')}
+      </div></div>`).join('')}</div>
+    <div class="bh-faixas-rot">${F.map((f) => `<div>${esc(f.rot)}</div>`).join('')}</div>
+    <div class="small muted mt-s">Passe o mouse numa barra para ver quem está nela. Saldo elevado: ${fmtN(el20)} ou mais.</div>`;
+}
+
+/* 4) quem continua com mais horas mesmo depois das folgas */
+function bhGraficoTop(el, D, C, recarregar) {
+  const L = C.P.slice().sort((a, b) => b.apos - a.apos).slice(0, 10).filter((p) => p.apos > 0.005);
+  const max = Math.max(1, ...L.map((p) => Math.max(p.saldo_atual, p.apos)));
+  el.innerHTML = `<div class="bh-ev-cab"><div><h3>Quem mais acumula</h3><div class="small muted">Os 10 maiores saldos depois das folgas do período · clique para abrir a ficha</div></div></div>
+    <div class="bh-leg"><span><i style="background:#1A4468"></i>Após as folgas</span><span><i style="background:#D6E6F5"></i>Hoje</span></div>
+    ${L.length ? `<div class="bh-top">${L.map((p) => `<div class="bh-top-l clicavel" data-ficha="${p.id}" title="${esc(`${nomeBonito(p.nome)} · ${p.unidade}\nHoje ${fmtN(p.saldo_atual)} · folgas ${fmtN(p.prog)} · após ${fmtN(p.apos)}`)}">
+        <div class="bh-top-nome"><b>${esc(nomeBonito(p.nome))}</b><span class="small muted">${esc(p.unidade)}</span></div>
+        <div class="bh-top-trilho"><div class="bh-top-hoje" style="width:${(Math.max(0, p.saldo_atual) / max) * 100}%"></div><div class="bh-top-apos" style="width:${(p.apos / max) * 100}%"></div></div>
+        <div class="bh-top-v num"><b>${fmtN(p.apos)}</b>${p.prog > 0.005 ? `<span class="small muted">hoje ${fmtN(p.saldo_atual)}</span>` : '<span class="small muted">sem folga</span>'}</div>
+      </div>`).join('')}</div>` : '<div class="small muted" style="padding:14px 0">Ninguém fica com saldo positivo depois das folgas.</div>'}`;
+  el.querySelectorAll('[data-ficha]').forEach((r) => r.onclick = () => bhFicha(Number(r.dataset.ficha), recarregar));
 }
 
 /* 1) saldo acumulado em cada planilha importada */
