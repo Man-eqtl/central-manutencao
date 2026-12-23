@@ -404,7 +404,7 @@ async function visImportar(corpo) {
       ${ic('circle-check', 'style="color:var(--ok)"')} Fica só com as Regionais Picos e Floriano<br>
       ${ic('circle-check', 'style="color:var(--ok)"')} Separa Obras (INTEREDE e VISLNEXP) e fica só com a Manutenção<br>
       ${ic('circle-check', 'style="color:var(--ok)"')} Líder, técnico e consultor de cada vistoria<br>
-      ${ic('circle-check', 'style="color:var(--ok)"')} A vistoria que sumiu da extração foi baixada<br>
+      ${ic('circle-check', 'style="color:var(--ok)"')} Ativa é só o que vem na extração do dia; o que não vier é baixado<br>
       ${ic('circle-check', 'style="color:var(--ok)"')} Nota sem município vai para Configurar, para você escolher a base</div>
       <h3 style="margin-top:16px">Última carga</h3><div class="small">${uc ? `${dataHoraBR(uc.feita_em)} · ${esc(uc.arquivo || '')}<br>${fmtN(uc.linhas)} vistorias da Manutenção · ${fmtN(uc.novas)} novas · ${fmtN(uc.baixadas)} baixadas` : '<span class="muted">Nenhuma ainda.</span>'}</div></div></div>`;
   const z = $('#vsoltar'); const inp = $('#varq');
@@ -423,7 +423,6 @@ async function visImportar(corpo) {
     const abertasHoje = VIS.todas.filter((n) => n.aberta);
     const somem = t.historico ? [] : abertasHoje.filter((n) => !chaves.has(n.chave));
     const novas = m.itens.filter((x) => !VIS.todas.some((n) => n.chave === x.chave)).length;
-    const suspeito = somem.length > 10 && somem.length > abertasHoje.length * 0.4;
     const fora = Object.entries(m.fora).sort((a, b) => b[1] - a[1]);
     box.innerHTML = `<div class="card entra"><h3>${ic('file-spreadsheet')} Conferência · ${esc(arq.name)}</h3>
       <div class="small muted" style="margin-bottom:8px">${t.historico ? 'Base antiga: entra como histórico (abertas e baixadas), com a programação, a situação do inspetor e a observação.' : 'Extração do dia: traz só as vistorias abertas.'}</div>
@@ -431,8 +430,7 @@ async function visImportar(corpo) {
       <div class="small" style="margin:8px 0">${BASES.concat('Sem município').filter((b) => m.porBase[b]).map((b) => `<span class="tag ${b === 'Sem município' ? 't-warn' : 't-gray'}" style="margin:2px">${esc(b)}: ${m.porBase[b]}</span>`).join('')}</div>
       ${fora.length ? `<details class="small muted"><summary>Cidades de fora das Regionais Picos e Floriano (${fora.length})</summary>${fora.map(([cid, q]) => `${esc(titulo(cid))} (${q})`).join(', ')}</details>` : ''}
       ${m.semMun ? `<div class="small" style="color:var(--warn);margin-top:6px">${fmtN(m.semMun)} sem município: depois da carga, escolha a base delas em Configurar.</div>` : ''}
-      ${somem.length ? `<label class="check" style="margin-top:10px"><input type="checkbox" id="vbaixar" ${suspeito ? '' : 'checked'}> Baixar as <b>${fmtN(somem.length)}</b> abertas que não vieram nesta extração (data da baixa = último dia útil)</label>
-        ${suspeito ? '<div class="small" style="color:var(--bad)">São muitas: confira se a extração veio completa antes de marcar.</div>' : ''}` : ''}
+      ${somem.length ? `<div class="small" style="margin-top:10px">${ic('circle-check', 'style="color:var(--ok)"')} <b>${fmtN(somem.length)}</b> abertas não vieram nesta extração e serão baixadas (data da baixa = último dia útil).</div>` : ''}
       <div id="vprog" class="small muted" style="margin-top:10px"></div>
       <div class="ferr" style="justify-content:flex-end;margin:10px 0 0"><button class="btn" id="vcanc">Cancelar</button><button class="btn btn-primario" id="vsubir">${ic('cloud-upload')} Subir</button></div></div>`;
     $('#vcanc').onclick = () => { box.innerHTML = ''; };
@@ -444,7 +442,7 @@ async function visImportar(corpo) {
           prog.textContent = `Enviando ${fmtN(Math.min(i + 300, m.itens.length))} de ${fmtN(m.itens.length)}…`;
           const r = await sb.rpc('vis_carga_lote', { p_carga: ini.data, p_linhas: m.itens.slice(i, i + 300) }); if (r.error) throw r.error;
         }
-        const fim = await sb.rpc('vis_carga_fim', { p_carga: ini.data, p_linhas: m.itens.length, p_extracao: !t.historico, p_baixar: !!$('#vbaixar')?.checked }); if (fim.error) throw fim.error;
+        const fim = await sb.rpc('vis_carga_fim', { p_carga: ini.data, p_linhas: m.itens.length, p_extracao: !t.historico, p_baixar: !t.historico }); if (fim.error) throw fim.error;
         box.innerHTML = `<div class="ok-box entra" style="font-size:14px">${ic('circle-check')} Base atualizada: ${fmtN(m.itens.length)} vistorias, ${fmtN(fim.data.novas)} novas, ${fmtN(fim.data.baixadas)} baixadas.</div>`;
         await visCarregar(true);
       } catch (e) { prog.innerHTML = `<div class="erro-box">${esc(erroMsg(e))}</div>`; $('#vsubir').disabled = false; }
