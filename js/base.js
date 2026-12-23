@@ -3,7 +3,64 @@
    ===================================================================== */
 'use strict';
 
-const sb = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY);
+/* ---------- conexão: tenta de novo sozinho e avisa quando cai ----------
+   Quedas de poucos segundos (rede da empresa, Supabase) passam despercebidas: leituras
+   são repetidas até 2 vezes. Gravações não são repetidas, para não lançar nada em dobro.
+   Se continuar caindo, aparece a faixa "Sem conexão" e a tela recarrega quando volta. */
+const LEITURAS_RPC = /(^central_eu$|listar|meus_sistemas|_dados$|_resumo$|_info$|_ler$|^rc_config$|_opcoes$|_publicos$|_pendentes$|_previsto$|^rotina_metas$|_ocupacao$|eh_feriado|anexos_vencidos|pessoas_gerir|pessoas_abonar|historico_ler)/;
+const Conexao = { caiu: false, telaFalhou: false, t: null };
+const ehErroDeRede = (e) => /Failed to fetch|NetworkError|Load failed|network/i.test(e?.message || String(e || ''));
+function podeRepetir(url, init) {
+  if (/\/functions\/v1\/|\/storage\/v1\/|\/auth\/v1\//.test(url)) return false;
+  const m = String(init?.method || 'GET').toUpperCase();
+  if (m === 'GET' || m === 'HEAD') return true;
+  const rpc = url.match(/\/rest\/v1\/rpc\/([a-z0-9_]+)/i);
+  return !!(rpc && LEITURAS_RPC.test(rpc[1]));
+}
+async function fetchComRetentativa(input, init) {
+  const url = typeof input === 'string' ? input : input?.url || String(input);
+  const repetir = podeRepetir(url, init);
+  for (let n = 0; ; n++) {
+    try {
+      const r = await fetch(input, init);
+      if (Conexao.caiu) conexaoVoltou();
+      return r;
+    } catch (e) {
+      if (e?.name === 'AbortError') throw e;
+      if (!repetir || n >= 2) { conexaoCaiu(); throw e; }
+      await new Promise((ok) => setTimeout(ok, n === 0 ? 700 : 2000));
+    }
+  }
+}
+function faixaConexao(texto, tipo) {
+  let el = document.getElementById('faixa-conexao');
+  if (!el) { el = document.createElement('div'); el.id = 'faixa-conexao'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+  el.className = 'on ' + tipo;
+  el.innerHTML = `<i class="ti ti-${tipo === 'volta' ? 'wifi' : 'wifi-off'}"></i><span>${texto}</span>`;
+  return el;
+}
+function conexaoCaiu() {
+  if (Conexao.caiu) return;
+  Conexao.caiu = true;
+  faixaConexao('Sem conexão com o servidor. Tentando de novo…', 'caiu');
+  clearInterval(Conexao.t);
+  // a cada 5 s pergunta ao Supabase se ele responde (qualquer resposta serve)
+  Conexao.t = setInterval(async () => {
+    try { await fetch(`${CONFIG.SUPABASE_URL}/auth/v1/health`, { headers: { apikey: CONFIG.SUPABASE_ANON_KEY }, cache: 'no-store' }); conexaoVoltou(); } catch { /* ainda fora */ }
+  }, 5000);
+}
+function conexaoVoltou() {
+  if (!Conexao.caiu) return;
+  Conexao.caiu = false; clearInterval(Conexao.t);
+  const el = faixaConexao('Conexão de volta.', 'volta');
+  setTimeout(() => el.classList.remove('on'), 2200);
+  // só recarrega a tela se ela tinha falhado por causa da queda (não mexe em quem está preenchendo algo)
+  if (Conexao.telaFalhou) { Conexao.telaFalhou = false; rotear(); }
+}
+window.addEventListener('offline', conexaoCaiu);
+window.addEventListener('online', () => { if (Conexao.caiu) fetch(`${CONFIG.SUPABASE_URL}/auth/v1/health`, { headers: { apikey: CONFIG.SUPABASE_ANON_KEY } }).then(conexaoVoltou, () => {}); });
+
+const sb = window.supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY, { global: { fetch: fetchComRetentativa } });
 const App = { eu: null, sistemas: [], charts: [], rota: '', pedidos: 0 };
 const BASES = ['Floriano', 'Bom Jesus', 'São Raimundo Nonato', 'Picos', 'Oeiras'];
 const REGIONAL_DA_BASE = { 'Floriano': 'Floriano', 'Bom Jesus': 'Floriano', 'São Raimundo Nonato': 'Floriano', 'Picos': 'Picos', 'Oeiras': 'Picos' };
@@ -26,7 +83,7 @@ function dataHoraBR(iso) { if (!iso) return '—'; const d = new Date(iso); retu
 function hojeISO() { const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' })); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 function erroMsg(e) {
   const m = e?.message || e?.error_description || String(e || 'Erro');
-  if (/Failed to fetch|NetworkError/i.test(m)) return 'Sem conexão com o servidor. Confira a internet e tente de novo.';
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'Sem conexão com o servidor. Assim que voltar, a tela recarrega sozinha.';
   if (/JWT expired/i.test(m)) return 'Sua sessão expirou. Entre de novo.';
   return m;
 }
@@ -374,6 +431,7 @@ async function rotear() {
     await fn(alvo, partes.slice(1));
   } catch (e) {
     console.error(e);
+    if (ehErroDeRede(e)) Conexao.telaFalhou = true;
     alvo.innerHTML = `<div class="card"><div class="erro-box" style="margin:0">Não carregou: ${esc(erroMsg(e))}</div></div>`;
   } finally { esconderCarregando(vez); }
 }
