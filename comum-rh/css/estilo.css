@@ -631,3 +631,25 @@ a.btn { text-decoration: none; }
 .aviso-box b { color: #5E4508; }
 .bh-ev-tit { margin: 0 0 6px; font-size: 15px; color: var(--ink); }
 .bh-ev-plot { min-height: 40px; }
+.bh-g-dupla { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 900px) { .bh-g-dupla { grid-template-columns: 1fr; } }
+.bh-leg { display: flex; gap: 14px; font-size: 12px; color: var(--ink-2); margin: 10px 0 6px; }
+.bh-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.bh-faixas { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; height: 200px; padding-top: 6px; border-bottom: 1px solid #D5DCE4; }
+.bh-faixa { display: flex; flex-direction: column; min-width: 0; }
+.bh-faixa-barras { flex: 1; display: flex; gap: 2px; align-items: flex-end; justify-content: center; }
+.bh-faixa-col { flex: 1; max-width: 34px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; cursor: default; }
+.bh-faixa-n { font-size: 12px; font-weight: 700; color: var(--ink); margin-bottom: 3px; font-variant-numeric: tabular-nums; }
+.bh-faixa-b { width: 100%; min-height: 2px; border-radius: 4px 4px 0 0; }
+.bh-faixas-rot { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; font-size: 11.5px; color: var(--ink-2); text-align: center; padding-top: 6px; line-height: 1.25; }
+.bh-g-dupla > .card { margin: 0; }
+.bh-top { display: flex; flex-direction: column; gap: 2px; }
+.bh-top-l { display: grid; grid-template-columns: minmax(110px, 34%) 1fr 74px; gap: 10px; align-items: center; padding: 5px 6px; border-radius: 6px; }
+.bh-top-l:hover { background: var(--surface-2, #F3F5F8); }
+.bh-top-nome { min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.bh-top-nome b { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bh-top-trilho { position: relative; height: 12px; }
+.bh-top-hoje, .bh-top-apos { position: absolute; left: 0; top: 0; height: 100%; border-radius: 0 4px 4px 0; }
+.bh-top-hoje { background: #D6E6F5; }
+.bh-top-apos { background: #1A4468; }
+.bh-top-v { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; font-size: 13px; }
