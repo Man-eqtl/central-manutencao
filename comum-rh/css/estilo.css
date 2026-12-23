@@ -638,3 +638,5 @@ a.btn { text-decoration: none; }
 #faixa-conexao.volta { background: #1E7A4F; }
 #faixa-conexao .ti { font-size: 17px; }
 @keyframes conexao-pisca { 50% { opacity: .35; } }
+.bh-ev-tit { margin: 0 0 6px; font-size: 15px; color: var(--ink); }
+.bh-ev-plot { min-height: 40px; }
