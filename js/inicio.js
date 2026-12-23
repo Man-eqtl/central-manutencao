@@ -297,6 +297,11 @@ async function carregarAlertas() {
     if (data && el) el.innerHTML = data.atrasadas ? `<span class="alerta-c"><span class="dot"></span>${fmtN(data.atrasadas)} atrasada${data.atrasadas > 1 ? 's' : ''}</span>` : '<span class="tag t-ok">Nada atrasado</span>';
     App.rcResumo = data;
   }
+  if (nivelDe('vistorias')) {
+    const { data } = await sb.rpc('vis_resumo');
+    const el = $('#alerta-vistorias');
+    if (data && el) el.innerHTML = data.atrasadas ? `<span class="alerta-c"><span class="dot"></span>${fmtN(data.atrasadas)} atrasada${data.atrasadas > 1 ? 's' : ''}</span>` : '<span class="tag t-ok">Nada atrasado</span>';
+  }
   if (nivelDe('juridico')) {
     const { data } = await sb.rpc('jur_resumo');
     const el = $('#alerta-juridico');
