@@ -56,7 +56,7 @@ function carregarXLSX() {
 /* ---------- dados ---------- */
 async function bhCarregar(forcar = false) {
   if (!forcar && BH.dados && Date.now() - BH.quando < 120000) return BH.dados;
-  const [pessoas, folgas, un, fer, par, jor, aus, sp] = await Promise.all([
+  const [pessoas, folgas, un, fer, par, jor, aus, sp, ult] = await Promise.all([
     buscarTudo(() => sb.from('v_colaborador').select('*').order('nome').order('id')),
     buscarTudo(() => sb.from('folga').select('id,colaborador_id,data,modalidade,horas_previstas,horas_realizadas,status,justificativa,versao,origem,pedido_em,decidido_em,decisao_motivo,cancelado_por,cancelado_em').order('data').order('id')),
     sb.from('unidade').select('id,nome,tipo,pai_id,responsavel').order('id'),
@@ -65,6 +65,7 @@ async function bhCarregar(forcar = false) {
     sb.from('jornada').select('*'),
     sb.from('rh_ausencia').select('id,colaborador_id,data_inicio,data_fim,motivo,status').in('status', ['pendente', 'aprovada']).not('colaborador_id', 'is', null),
     sb.from('colaborador').select('id,sem_ponto_motivo').eq('sem_ponto', true),
+    sb.from('importacao').select('id,data_referencia,observacao').eq('status', 'confirmada').order('data_referencia', { ascending: false }).order('id', { ascending: false }).limit(1),
   ]);
   // quem não bate ponto (gerente, executivo, líder...) fica fora do painel
   if (sp.error) console.warn('Marcação de ponto indisponível:', sp.error.message);
@@ -83,8 +84,14 @@ async function bhCarregar(forcar = false) {
   const elevado = parametros.find((p) => p.chave === 'saldo_elevado' && p.unidade_id == null)?.valor ?? 20;
   const limites = {};
   parametros.filter((p) => p.chave === 'concentracao_max_pessoas').forEach((p) => { const n = nomeUn.get(p.unidade_id); if (n) limites[n] = p.valor; });
+  // planilha "só positivos" (Detalhamento por colaborador): quem não veio nela está zerado ou negativo
+  // e fica oculto até chegar uma planilha completa
+  const vigente = ult.error ? null : ult.data?.[0] || null;
+  const parcial = bhImportParcial(vigente);
+  const oculto = (p) => parcial && (!p.data_referencia || p.data_referencia < vigente.data_referencia);
   BH.dados = {
-    pessoas: pessoas.filter((p) => p.ativo !== false && !semPonto.has(p.id)), todas: pessoas, folgas, unidades,
+    pessoas: pessoas.filter((p) => p.ativo !== false && !semPonto.has(p.id) && !oculto(p)), todas: pessoas, folgas, unidades,
+    ocultos: pessoas.filter((p) => p.ativo !== false && !semPonto.has(p.id) && oculto(p)), vigente, parcial,
     semPonto: pessoas.filter((p) => p.ativo !== false && semPonto.has(p.id)).map((p) => ({ ...p, motivoPonto: semPonto.get(p.id) })),
     feriados: fer.data, jornadas: jor.data.map((j) => ({ ...j, horas_dia: Number(j.horas_dia), horas_meio_periodo: Number(j.horas_meio_periodo) })),
     elevado, limites, nomeUn, ausDias,
@@ -92,6 +99,8 @@ async function bhCarregar(forcar = false) {
   BH.quando = Date.now();
   return BH.dados;
 }
+const BH_PARCIAL = 'Só saldos positivos';
+const bhImportParcial = (imp) => !!imp?.observacao?.startsWith(BH_PARCIAL);
 function bhInvalidar() { BH.dados = null; BH.pos = null; }
 
 // feriados de uma pessoa: nacionais + os da base ou da regional dela
@@ -227,6 +236,7 @@ Paginas.bh = async (alvo) => {
     if (nConc) pontos.push(`<b>${nConc}</b> dia(s) com concentração de folgas acima do limite: ${Object.keys(C.conc).sort().map((d) => `${rotDia(d)} (${C.conc[d].join('; ')})`).map(esc).join(' · ')}`);
     const nJor = P.filter((p) => !p.jornada_confirmada).length;
     if (nJor) pontos.push(`<b>${nJor}</b> jornadas ainda a confirmar`);
+    if (D.ocultos?.length) pontos.push(`<b>${D.ocultos.length}</b> pessoa(s) com saldo zerado ou negativo estão ocultas: a planilha de ${fmtData(D.vigente.data_referencia)} só traz saldo positivo · <a href="#" id="bh-ocultos">ver quem</a>`);
     if (D.semPonto?.length) pontos.push(`<b>${D.semPonto.length}</b> pessoa(s) que não batem ponto estão fora do painel · <a href="#" id="bh-semponto">ver quem</a>`);
     const abas = [['pessoas', 'Pessoas'], ['dias', 'Folgas por dia'], ['escala', 'Escala'], ['bases', 'Por base']];
     if (stBH.aba === 'confirmar') stBH.aba = 'pessoas';
@@ -255,6 +265,7 @@ Paginas.bh = async (alvo) => {
       BH.redimGraf = () => { if (elG.isConnected && Number(elG.dataset.w) !== elG.clientWidth) graf(); };
       if (!BH.ouveRedim) { BH.ouveRedim = true; let t; window.addEventListener('resize', () => { clearTimeout(t); t = setTimeout(() => BH.redimGraf?.(), 200); }); }
     }
+    corpo.querySelector('#bh-ocultos')?.addEventListener('click', (e) => { e.preventDefault(); bhListaOcultos(D); });
     corpo.querySelector('#bh-semponto')?.addEventListener('click', (e) => { e.preventDefault(); bhListaSemPonto(D, async () => { bhInvalidar(); const D2 = await bhCarregar(); Object.assign(D, D2); desenhar(); }); });
     const aba = corpo.querySelector('#bh-aba');
     ({ pessoas: bhAbaPessoas, confirmar: bhAbaConfirmar, dias: bhAbaDias, escala: bhAbaEscala, bases: bhAbaBases })[stBH.aba](aba, D, C, { N, Z, S, recarregar: async () => { bhInvalidar(); const D2 = await bhCarregar(); Object.assign(D, D2); desenhar(); } });
@@ -608,6 +619,18 @@ function bhListaSemPonto(D, depois) {
   m.querySelectorAll('[data-volta]').forEach((b) => { b.onclick = () => bhModalSemPonto(D.semPonto.find((x) => x.id === Number(b.dataset.volta)), false, depois); });
 }
 
+function bhListaOcultos(D) {
+  abrirModal({
+    titulo: 'Ocultas: saldo zerado ou negativo',
+    corpo: `<div class="small muted" style="margin-bottom:10px">A planilha de ${fmtData(D.vigente.data_referencia)} (Detalhamento por colaborador) só traz quem tem saldo positivo. Quem não veio nela está com saldo zerado ou negativo, mas o arquivo não diz quanto. Essas pessoas ficam fora do painel, das listas e da tela inicial até chegar uma planilha completa. O saldo abaixo é o da última planilha em que cada uma apareceu.</div>
+      <div class="tabela-wrap"><table class="tabela"><thead><tr><th>Pessoa</th><th>Base</th><th class="r">Último saldo conhecido</th></tr></thead><tbody>
+      ${D.ocultos.map((p) => `<tr><td><b>${esc(nomeBonito(p.nome))}</b><div class="small muted">Matrícula ${esc(p.matricula)}</div></td><td>${esc(p.unidade)}</td>
+        <td class="r num">${p.data_referencia ? `${fmtN(p.saldo_atual)} <div class="small muted">planilha de ${fmtData(p.data_referencia)}</div>` : '—'}</td></tr>`).join('')}
+      </tbody></table></div>`,
+    rodape: '<button class="btn" data-fechar>Fechar</button>',
+  });
+}
+
 /* ---------- jornada da pessoa (só o administrador) ---------- */
 function bhModalJornada(p, D, depois) {
   const atual = D.jornadas.find((j) => Math.abs(j.horas_dia - p.jornada_horas) < 0.01);
@@ -791,7 +814,38 @@ function horasPonto(v) {
   return neg ? -x : x;
 }
 
+// número em horas decimais: 51.18, "51,18" ou "1.051,18"
+function horasDec(v) {
+  if (v == null || v === '') return 0;
+  if (typeof v === 'number') return v;
+  let t = String(v).trim().replace(/\s/g, '');
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  const x = Number(t); return Number.isFinite(x) ? x : 0;
+}
+// "Detalhamento por colaborador": já vem só com a gerência, horas em decimal, sem banco nem data.
+// Só traz quem tem saldo positivo.
+function lerDetalhamento(XLSX, wb) {
+  for (const nome of wb.SheetNames) {
+    const linhas = XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, raw: true, defval: null });
+    const i = linhas.slice(0, 30).findIndex((l) => l && l.some((c) => normTxt(c) === 'matricula') && l.some((c) => normTxt(c).startsWith('horas positivas') || normTxt(c).startsWith('credito (h')));
+    if (i < 0) continue;
+    const cab = linhas[i].map(normTxt);
+    const col = (ini) => cab.findIndex((c) => c.startsWith(ini));
+    const idx = { mat: col('matricula'), nome: col('nome'), cargo: col('cargo'), exec: col('executiva'), ini: col('saldo inicial'), cred: col('credito'), deb: col('debito'), pos: col('horas positivas') };
+    const registros = linhas.slice(i + 1).filter((l) => l && normMat(l[idx.mat])).map((l) => {
+      const temConta = idx.cred >= 0 && idx.deb >= 0;
+      const saldo = temConta ? (idx.ini >= 0 ? horasDec(l[idx.ini]) : 0) + horasDec(l[idx.cred]) - horasDec(l[idx.deb]) : horasDec(l[idx.pos]);
+      return { matricula: normMat(l[idx.mat]), nome: String(l[idx.nome] ?? '').trim(), cargo: idx.cargo >= 0 ? String(l[idx.cargo] ?? '').trim() : '',
+        executiva: idx.exec >= 0 ? String(l[idx.exec] ?? '').trim() : '', ccusto: '', local: '', cidade: '', saldo: Math.round(saldo * 100) / 100 };
+    });
+    if (registros.length) return { aba: nome, registros, dataRef: '', idx, formato: 'detalhamento' };
+  }
+  return null;
+}
+
 function lerPlanilhaPonto(XLSX, wb) {
+  const det = lerDetalhamento(XLSX, wb);
+  if (det) return det;
   let melhor = null;
   for (const nome of wb.SheetNames) {
     const linhas = XLSX.utils.sheet_to_json(wb.Sheets[nome], { header: 1, raw: true, defval: null });
@@ -820,16 +874,16 @@ function lerPlanilhaPonto(XLSX, wb) {
     }));
     const hoje = hojeSP();
     const dataRef = datas.filter((d) => d <= hoje).sort().pop() || hoje;
-    if (!melhor || registros.length > melhor.registros.length) melhor = { aba: nome, registros, dataRef, idx };
+    if (!melhor || registros.length > melhor.registros.length) melhor = { aba: nome, registros, dataRef, idx, formato: 'ponto' };
   }
-  if (!melhor || !melhor.registros.length) throw new Error('Não achei na planilha uma aba com as colunas Matrícula e Banco e pessoas no banco 1012.');
+  if (!melhor || !melhor.registros.length) throw new Error('Não reconheci a planilha. Ela precisa ser o Detalhamento por colaborador (colunas Matrícula, Crédito e Débito) ou a planilha do ponto (colunas Matrícula e Banco, com o banco 1012).');
   return melhor;
 }
 
 const stImp = { analise: null, arquivo: '', jornadaNova: null };
 Paginas['bh-importar'] = async (alvo) => {
   if (!bhEhAdmin()) { alvo.innerHTML = `<div class="card">${vazio('Só o administrador do Banco de Horas importa a planilha do ponto.', 'chave')}</div>`; return; }
-  alvo.innerHTML = `<div class="pagina-cab"><div><h1>Importar ponto semanal</h1><p>Carrega a planilha do ponto (banco 1012) e atualiza os saldos de quem é da gerência</p></div></div>
+  alvo.innerHTML = `<div class="pagina-cab"><div><h1>Importar ponto semanal</h1><p>Carrega o Detalhamento por colaborador (ou a planilha do ponto) e atualiza os saldos de quem é da gerência</p></div></div>
     <div class="card"><div class="card-tit">1. Escolha a planilha</div><div class="card-sub">O arquivo do ponto, como vem (.xlsx). Ele é lido aqui no navegador. Só os números de quem é das bases cadastradas vão para o sistema.</div>
       <label class="bh-drop" id="im-drop">${ic('baixar', 'style="transform:rotate(180deg)"')}<div><b>Clique para escolher</b> ou arraste a planilha aqui</div><input type="file" id="im-arq" accept=".xlsx,.xls" hidden></label>
       <div id="im-status" class="mt-s"></div></div>
@@ -843,7 +897,9 @@ Paginas['bh-importar'] = async (alvo) => {
       const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false });
       stImp.arquivo = file.name;
       stImp.lida = lerPlanilhaPonto(XLSX, wb);
-      status.innerHTML = `<div class="ok-box" style="margin:0">Aba <b>${esc(stImp.lida.aba)}</b> · ${stImp.lida.registros.length} pessoas no banco 1012.</div>`;
+      status.innerHTML = stImp.lida.formato === 'detalhamento'
+        ? `<div class="ok-box" style="margin:0">Detalhamento por colaborador · ${stImp.lida.registros.length} pessoas com saldo positivo.</div>`
+        : `<div class="ok-box" style="margin:0">Aba <b>${esc(stImp.lida.aba)}</b> · ${stImp.lida.registros.length} pessoas no banco 1012.</div>`;
       await imAnalisar(alvo);
     } catch (e) { status.innerHTML = `<div class="erro-box" style="margin:0">${esc(erroMsg(e))}</div>`; }
   };
@@ -882,8 +938,21 @@ async function imAnalisar(alvo) {
     return cc;
   };
   let semPontoN = 0;
+  const det = lida.formato === 'detalhamento';
+  // modelo novo não tem CCusto: quem é novo entra na unidade da executiva (Floriano, Picos, AT...)
+  const porExecutiva = (txt) => {
+    const t = normTxt(txt);
+    const cand = D.unidades.filter((u) => u.tipo !== 'base').sort((a, b) => b.nome.length - a.nome.length);
+    return cand.find((u) => u.tipo !== 'gerencia' && t.includes(normTxt(u.nome).replace(/^regional /, '')))?.id ?? cand.find((u) => u.tipo === 'gerencia')?.id ?? null;
+  };
   lida.registros.forEach((r) => {
     const c = porMat.get(r.matricula);
+    if (det) {
+      if (c?.sem_ponto) { semPontoN++; return; }
+      const unidade = c ? c.unidade_id : porExecutiva(r.executiva);
+      da.push({ ...r, unidade_id: unidade, colab: c || null, semCodigo: false, anterior: c ? saldoSist.get(c.id) ?? null : null, transf: false });
+      return;
+    }
     if (c?.sem_ponto) { semPontoN++; return; }   // não bate ponto: a linha do RH é ignorada
     const un = resolver(r, c);
     if (un == null && !c) { const k = r.ccusto || '(sem CCusto)'; const x = (fora[k] ||= { ccusto: k, n: 0, exemplos: [], cidades: new Set() }); x.n++; if (x.exemplos.length < 3) x.exemplos.push(nomeBonito(r.nome)); if (r.cidade) x.cidades.add(r.cidade); return; }
@@ -905,13 +974,15 @@ async function imAnalisar(alvo) {
         <div class="kpi" style="--kpi-cor:#2F6F9F"><div class="kpi-rot">Da gerência</div><div class="kpi-val">${da.length}</div><div class="kpi-det">de ${lida.registros.length} no arquivo</div></div>
         <div class="kpi" style="--kpi-cor:#2F9E62"><div class="kpi-rot">Novos</div><div class="kpi-val">${novos.length}</div><div class="kpi-det">entram no sistema</div></div>
         <div class="kpi" style="--kpi-cor:#D99A1E"><div class="kpi-rot">Mudaram de base</div><div class="kpi-val">${transf.length}</div></div>
-        <div class="kpi" style="--kpi-cor:#C8352E"><div class="kpi-rot">Não vieram no arquivo</div><div class="kpi-val">${ausentes.length}</div><div class="kpi-det">ficam como estão</div></div></div>
+        ${det ? `<div class="kpi" style="--kpi-cor:#C8352E"><div class="kpi-rot">Zerados ou negativos</div><div class="kpi-val">${ausentes.length}</div><div class="kpi-det">não vêm neste arquivo · ficam ocultos</div></div>`
+          : `<div class="kpi" style="--kpi-cor:#C8352E"><div class="kpi-rot">Não vieram no arquivo</div><div class="kpi-val">${ausentes.length}</div><div class="kpi-det">ficam como estão</div></div>`}</div>
+      ${det ? `<div class="aviso-box mt"><b>Informe a data de referência.</b> Este arquivo não traz a data: diga até que dia o relatório vai. As folgas até essa data são dadas como realizadas pelo ponto, e o saldo após as folgas passa a contar a partir dela.</div>` : ''}
       <div class="filtros mt">
-        <div class="campo"><label>Data de referência do saldo</label><input type="date" class="input" id="im-data" value="${lida.dataRef}" max="${hojeSP()}"></div>
+        <div class="campo"><label>Data de referência do saldo${det ? ' *' : ''}</label><input type="date" class="input" id="im-data" value="${lida.dataRef}" max="${hojeSP()}"${det ? ' required' : ''}></div>
         ${novos.length ? `<div class="campo"><label>Jornada dos novos</label><select class="input" id="im-jor">${jornadas.map((j) => `<option value="${j.id}" ${String(stImp.jornadaNova) === String(j.id) ? 'selected' : ''}>${esc(j.nome)}</option>`).join('')}</select></div>` : ''}
         ${transf.length ? `<div class="campo"><label>&nbsp;</label><label class="check"><input type="checkbox" id="im-transf" checked> Aplicar as mudanças de base</label></div>` : ''}
         <div class="acoes-filtro"><button class="btn btn-primario" id="im-ok">${ic('check')} Confirmar importação</button></div></div>
-      <div class="small muted mt-s">A data vem do topo da planilha (emissão). Confira: é a partir dela que as folgas e movimentações passam a contar sobre o saldo novo.</div>
+      ${det ? '' : '<div class="small muted mt-s">A data vem do topo da planilha (emissão). Confira: é a partir dela que as folgas e movimentações passam a contar sobre o saldo novo.</div>'}
       <div class="tabela-wrap mt"><table class="tabela"><thead><tr><th>Colaborador</th><th>Base</th><th class="r">Saldo no sistema</th><th class="r">Saldo no ponto</th><th class="r">Diferença</th><th></th></tr></thead><tbody>
       ${linhas.map((r) => { const d = dif(r); return `<tr><td><b>${esc(nomeBonito(r.nome))}</b><div class="small muted">${esc(r.matricula)}${r.cargo ? ' · ' + esc(r.cargo) : ''}</div></td>
         <td>${esc(nomeUn(r.unidade_id))}${r.transf ? `<div class="small" style="color:#9A6A0C">antes: ${esc(nomeUn(r.colab.unidade_id))}</div>` : ''}</td>
@@ -920,7 +991,9 @@ async function imAnalisar(alvo) {
         <td>${!r.colab ? '<span class="selo s-concluido">novo</span>' : r.transf ? '<span class="selo s-em_andamento">mudou de base</span>' : r.semCodigo ? `<span class="selo s-pendente" title="CCusto ${esc(r.ccusto)} · Local ${esc(r.local)} sem ligação a uma unidade. A pessoa continua na base atual.">código novo</span>` : ''}</td></tr>`; }).join('')}
       </tbody></table></div>
       ${stImp.analise.semPontoN ? `<div class="small muted mt"><b>${stImp.analise.semPontoN}</b> linha(s) de quem não bate ponto foram ignoradas (marcadas na ficha da pessoa).</div>` : ''}
-      ${ausentes.length ? `<details class="mt"><summary class="small" style="cursor:pointer"><b>${ausentes.length}</b> pessoa(s) do sistema não vieram neste arquivo (desligadas, afastadas ou transferidas?)</summary><div class="small muted mt-s">${ausentes.map((c) => esc(nomeBonito(c.nome))).join(', ')}. O saldo delas não muda. Se saíram da gerência, desative o cadastro depois.</div></details>` : ''}
+      ${ausentes.length ? (det
+        ? `<details class="mt"><summary class="small" style="cursor:pointer"><b>${ausentes.length}</b> pessoa(s) do sistema não vieram neste arquivo (saldo zerado ou negativo)</summary><div class="small muted mt-s">${ausentes.map((c) => esc(nomeBonito(c.nome))).join(', ')}. Este modelo só traz saldo positivo. Elas ficam ocultas no painel até chegar uma planilha completa. O último saldo conhecido delas fica guardado.</div></details>`
+        : `<details class="mt"><summary class="small" style="cursor:pointer"><b>${ausentes.length}</b> pessoa(s) do sistema não vieram neste arquivo (desligadas, afastadas ou transferidas?)</summary><div class="small muted mt-s">${ausentes.map((c) => esc(nomeBonito(c.nome))).join(', ')}. O saldo delas não muda. Se saíram da gerência, desative o cadastro depois.</div></details>`) : ''}
     </div>
     ${stImp.analise.fora.length ? `<div class="card mt"><div class="card-tit">Fora das bases cadastradas · ${stImp.analise.fora.reduce((s, x) => s + x.n, 0)} pessoas</div>
       <div class="card-sub">O arquivo traz a empresa toda. Estas pessoas ficam fora porque o centro de custo delas não está ligado a nenhuma unidade. Para trazer alguém que deveria estar aqui, ligue o centro de custo a uma unidade e a análise refaz sozinha.</div>
@@ -942,13 +1015,16 @@ async function imAnalisar(alvo) {
 
 async function imConfirmar(alvo, botao) {
   const A = stImp.analise; const dataRef = alvo.querySelector('#im-data').value;
-  if (!dataRef) return toast('Informe a data de referência.', 'erro');
+  if (!dataRef) { alvo.querySelector('#im-data').focus(); return toast('Informe a data de referência: até que dia vai o relatório.', 'erro'); }
+  const det = stImp.lida.formato === 'detalhamento';
+  const vig = (await sb.from('importacao').select('data_referencia').eq('status', 'confirmada').order('data_referencia', { ascending: false }).limit(1)).data?.[0]?.data_referencia;
+  if (vig && dataRef < vig && !(await confirmar(`Já existe planilha importada até ${fmtData(vig)}, mais nova que ${fmtData(dataRef)}. O saldo vigente continua sendo o de ${fmtData(vig)}. Importar mesmo assim?`))) return;
   const aplicarTransf = alvo.querySelector('#im-transf')?.checked ?? false;
-  if (!(await confirmar(`Importar o saldo de ${A.da.length} pessoa(s) com data de referência ${fmtData(dataRef)}?${A.novos.length ? ` ${A.novos.length} entram no sistema.` : ''}${A.transf.length && aplicarTransf ? ` ${A.transf.length} mudam de base.` : ''}`))) return;
+  if (!(await confirmar(`Importar o saldo de ${A.da.length} pessoa(s) com data de referência ${fmtData(dataRef)}?${det && A.ausentes.length ? ` ${A.ausentes.length} sem saldo positivo ficam ocultas.` : ''}${A.novos.length ? ` ${A.novos.length} entram no sistema.` : ''}${A.transf.length && aplicarTransf ? ` ${A.transf.length} mudam de base.` : ''}`))) return;
   botao.disabled = true; botao.innerHTML = '<span class="spinner pequeno"></span> Importando...';
   let imp = null;
   try {
-    const r1 = await sb.from('importacao').insert({ arquivo: stImp.arquivo, data_referencia: dataRef, status: 'em_analise', observacao: `${A.da.length} pessoas da gerência · aba ${stImp.lida.aba}` }).select().single();
+    const r1 = await sb.from('importacao').insert({ arquivo: stImp.arquivo, data_referencia: dataRef, status: 'em_analise', observacao: det ? `${BH_PARCIAL} · Detalhamento por colaborador · ${A.da.length} pessoas · ${A.ausentes.length} zeradas ou negativas ficam ocultas` : `${A.da.length} pessoas da gerência · aba ${stImp.lida.aba}` }).select().single();
     if (r1.error) throw r1.error;
     imp = r1.data;
     // novos colaboradores
@@ -1064,6 +1140,7 @@ Paginas['bh-minhas'] = async (alvo) => {
   alvo.innerHTML = `
     <div class="pagina-cab"><div><h1>Minhas horas</h1><p>${esc(nomeBonito(p.nome))} · ${esc(p.unidade === p.regional ? p.unidade : `${p.unidade} · ${p.regional}`)} · saldo do ponto de ${ref ? fmtData(ref) : '—'} mais o que foi lançado depois</p></div>
       <button class="btn btn-primario" id="mh-pedir">${ic('mais')} Pedir folga</button></div>
+    ${D.ocultos?.some((x) => x.id === p.id) ? `<div class="aviso-box" style="margin-bottom:14px">Seu saldo não veio na planilha de ${fmtData(D.vigente.data_referencia)}, que só traz quem tem saldo positivo: ele está zerado ou negativo. O valor abaixo é o da planilha de ${ref ? fmtData(ref) : '—'} e se atualiza quando chegar uma planilha completa.</div>` : ''}
     <div class="kpis k4">
       <div class="kpi" style="--kpi-cor:#2F6F9F"><div class="kpi-rot">Saldo atual</div><div class="kpi-val ${clsSaldo(p.saldo_atual)}">${fmtH(p.saldo_atual, 1)}</div><div class="kpi-det">${p.saldo_atual < 0 ? 'horas devendo' : 'horas a folgar'}</div></div>
       <div class="kpi" style="--kpi-cor:#1A4468"><div class="kpi-rot">Folgas aprovadas</div><div class="kpi-val">${futuras.length}</div><div class="kpi-det">${fmtN(futuras.reduce((s, f) => s + f.horas_previstas, 0))} daqui pra frente</div></div>

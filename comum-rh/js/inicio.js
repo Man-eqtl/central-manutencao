@@ -151,13 +151,17 @@ Paginas.inicio = async (alvo) => {
   }
   // saldo elevado: quem continua com muitas horas mesmo depois das folgas já programadas
   if (temBH() && !bhColaborador()) tarefas.push(Promise.all([
-    sb.from('v_colaborador').select('id,saldo_projetado,folgas_pendentes').eq('ativo', true),
+    sb.from('v_colaborador').select('id,saldo_projetado,folgas_pendentes,data_referencia').eq('ativo', true),
     sb.from('parametro').select('unidade_id,valor').eq('chave', 'saldo_elevado'),
     sb.from('colaborador').select('id').eq('sem_ponto', true),
-  ]).then(([{ data: todos }, par, sp]) => {
+    sb.from('importacao').select('data_referencia,observacao').eq('status', 'confirmada').order('data_referencia', { ascending: false }).order('id', { ascending: false }).limit(1),
+  ]).then(([{ data: todos }, par, sp, ult]) => {
     if (!todos) return;
     const fora = new Set((sp.data || []).map((x) => x.id));
-    const data = todos.filter((x) => !fora.has(x.id));
+    // planilha "só saldos positivos": quem não veio nela fica oculto (zerado ou negativo)
+    const vig = ult.data?.[0];
+    const parcial = !!vig?.observacao?.startsWith('Só saldos positivos');
+    const data = todos.filter((x) => !fora.has(x.id) && !(parcial && (!x.data_referencia || x.data_referencia < vig.data_referencia)));
     const lim = Number((par.data || []).find((x) => x.unidade_id == null)?.valor ?? 20);
     bhInfo = { pessoas: data.length, elevado: data.filter((x) => Number(x.saldo_projetado) >= lim).length, pendentes: data.reduce((s, x) => s + (x.folgas_pendentes || 0), 0) };
     stat('bh', 'bh-painel', `${bhInfo.pessoas} pessoas · ${bhInfo.elevado} com saldo elevado`);

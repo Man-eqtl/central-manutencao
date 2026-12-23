@@ -627,3 +627,5 @@ a.btn { text-decoration: none; }
 .bh-ev > summary.bh-ev-cab::after { margin-left: 4px; }
 .bh-ev:not([open]) { padding-bottom: 14px; }
 .bh-pontos:not([open]) summary::before { content: none; }
+.aviso-box { background: var(--warn-soft); color: #7A5A0E; border: 1px solid #F0DDB0; border-radius: var(--radius-sm); padding: 10px 12px; font-size: 13px; }
+.aviso-box b { color: #5E4508; }
