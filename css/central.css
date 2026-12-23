@@ -447,3 +447,12 @@ table.t-rank td { vertical-align: middle; }
 .msel-rodape { display: flex; gap: 6px; justify-content: flex-end; border-top: 1px solid var(--line-2); margin-top: 6px; padding-top: 8px; }
 .cab-modulo .input.msel { padding: 7px 9px; font-size: 13px; }
 .cab-modulo .input.msel.ativo { border-color: var(--navy-3); background: var(--sky-soft); color: var(--navy-2); font-weight: 600; }
+
+/* ---------- faixa de conexão ---------- */
+#faixa-conexao { position: fixed; top: 14px; left: 50%; z-index: 80; display: flex; align-items: center; gap: 8px; padding: 9px 16px; border-radius: 999px; font-size: 13px; font-weight: 600; color: #fff; box-shadow: 0 10px 26px rgba(0, 0, 0, .18); transform: translate(-50%, -140%); opacity: 0; transition: transform .3s cubic-bezier(.2, .8, .2, 1), opacity .3s; pointer-events: none; }
+#faixa-conexao.on { transform: translate(-50%, 0); opacity: 1; }
+#faixa-conexao.caiu { background: #8A3B2E; }
+#faixa-conexao.caiu .ti { animation: conexao-pisca 1.2s ease-in-out infinite; }
+#faixa-conexao.volta { background: #1E7A4F; }
+#faixa-conexao .ti { font-size: 17px; }
+@keyframes conexao-pisca { 50% { opacity: .35; } }
