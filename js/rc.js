@@ -56,8 +56,13 @@ async function rcCarregar(forcar = false) {
     RC.carga = { tipo: 'completa', vieram: linhas.length };
   }
   await idb.gravar(chave, { assinatura, em: RC.cfg.agora, quando: valido ? guardado.quando : Date.now(), linhas });
+  // a chegada só é conhecida para notas que apareceram depois da primeira carga (a do histórico)
+  RC.inicio = linhas.reduce((m, n) => { const d = diaSP(n.primeira_carga); return d && (!m || d < m) ? d : m; }, null);
   RC.dados = linhas.map(prepNota);
 }
+const diaSP = (ts) => (ts ? new Date(ts).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' }) : null);
+const CH_COR = { 'Chegou vencida': '#C0392B', 'Chegou com até 2 dias': '#D9961A', 'Chegou com prazo': '#7FB8E8' };
+const CH_ORDEM = ['Chegou vencida', 'Chegou com até 2 dias'];
 // mesmas regras da visão rc_v do banco, recalculadas com a data de hoje e a configuração atual
 function prepNota(n) {
   const hoje = RC.cfg.hoje || hojeISO();
@@ -67,6 +72,12 @@ function prepNota(n) {
   if (!n.aberta) n.status_rc = !n.prazo || (n.respondida_em && n.respondida_em <= n.prazo) ? 'Respondida no prazo' : 'Respondida fora do prazo';
   else n.status_rc = n.prazo && n.prazo < hoje ? 'Atrasada' : 'Pendente no prazo';
   n.dias_restantes = n.prazo ? dias(n.prazo, hoje) : null;
+  // chegada na manutenção = 1º dia em que a nota veio no export
+  const ch = diaSP(n.primeira_carga);
+  n.chegou_em = ch && RC.inicio && ch > RC.inicio ? ch : null;
+  n.folga_chegada = n.chegou_em && n.prazo ? dias(n.prazo, n.chegou_em) : null;
+  n.chegada = n.folga_chegada == null ? null : n.folga_chegada < 0 ? 'Chegou vencida' : n.folga_chegada <= 2 ? 'Chegou com até 2 dias' : 'Chegou com prazo';
+  n.mes_chegada = n.chegou_em ? n.chegou_em.slice(0, 7) : '';
   const t = (RC.cfg.tipos || []).find((x) => x.nome === n.tipo);
   n.tipo_grupo = t?.grupo || null;
   const base = n.base && n.base !== 'Sem base' ? n.base : null;
@@ -175,7 +186,8 @@ Rotas.rc = async function rc(alvo, partes) {
   alvo.innerHTML = `<div class="esqueleto" style="height:90px;margin-bottom:16px"></div><div class="grade g4">${'<div class="esqueleto" style="height:110px"></div>'.repeat(4)}</div>`;
   await rcCarregar(partes[1] === 'recarregar');
   const sem = RC.dados.filter((n) => !n.tipo && n.aberta && rcPodeBase(n.base)).length;
-  const abas = [['geral', 'layout-dashboard', 'Visão geral'], ['periodo', 'calendar-stats', 'Por período'], ['controllers', 'users', 'Controllers'],
+  const chAb = RC.dados.filter((n) => n.aberta && CH_ORDEM.includes(n.chegada)).length;
+  const abas = [['geral', 'layout-dashboard', 'Visão geral'], ['periodo', 'calendar-stats', 'Por período'], ['controllers', 'users', 'Controllers'], ['chegada', 'clock-exclamation', 'Chegaram vencidas'],
     ...(rcEdita() ? [['classificar', 'tag', 'Classificar tipo']] : []), ['notas', 'list-details', 'Notas'],
     ...(rcAdmin() ? [['importar', 'cloud-upload', 'Atualizar base'], ['config', 'adjustments', 'Configurar']] : [])];
   const nomeAba = abas.find((a) => a[0] === aba)?.[2] || '';
@@ -184,7 +196,7 @@ Rotas.rc = async function rc(alvo, partes) {
   alvo.innerHTML = `<div class="cab-modulo entra"><div class="logo" style="--cor:${esc(s?.cor || '#2A6BB0')}">${ic(s?.icone || 'message-report')}</div>
       <div><h1>Reclamações de clientes</h1><div class="sub">Manutenção RD · Super Sul${uc ? ` · base atualizada em ${dataHoraBR(uc.feita_em)}` : ' · nenhuma base enviada ainda'}${RC.carga ? ` · ${RC.carga.tipo === 'parcial' ? fmtN(RC.carga.vieram) + ' notas novas ou alteradas desde a sua última visita' : 'carga completa'}` : ''}</div></div>
       <div style="margin-left:auto;display:flex;gap:8px;align-items:center"><button class="btn btn-mini" id="rc-recarregar" title="Descarta a cópia guardada neste navegador e baixa tudo do banco">${ic('refresh')} Recarregar tudo</button><span class="tag ${rcAdmin() ? 't-gold' : rcEdita() ? 't-blue' : 't-ok'}">${NIVEL_NOME[rcNivel()]}${RC.cfg.bases ? ' · ' + esc(RC.cfg.bases.join(', ')) : ''}</span></div></div>
-    <div class="abas">${abas.map(([k, i, n]) => `<button class="aba ${k === aba ? 'on' : ''}" data-a="${k}">${ic(i)} ${n}${k === 'classificar' && sem ? ` <span class="n">${sem}</span>` : ''}</button>`).join('')}</div>
+    <div class="abas">${abas.map(([k, i, n]) => `<button class="aba ${k === aba ? 'on' : ''}" data-a="${k}">${ic(i)} ${n}${k === 'classificar' && sem ? ` <span class="n">${sem}</span>` : ''}${k === 'chegada' && chAb ? ` <span class="n">${chAb}</span>` : ''}</button>`).join('')}</div>
     <div id="rc-corpo"></div>`;
   $('.abas', alvo).onclick = (e) => { const b = e.target.closest('[data-a]'); if (b) location.hash = '#/rc/' + b.dataset.a; };
   $('#rc-recarregar').onclick = async () => { await rcCarregar('tudo'); toast(`Base recarregada: ${fmtN(RC.dados.length)} notas.`); rotear(); };
@@ -193,7 +205,7 @@ Rotas.rc = async function rc(alvo, partes) {
     corpo.innerHTML = `<div class="card">${vazio(rcAdmin() ? 'Nenhuma nota ainda. Comece em "Atualizar base" com a base RC MAN RD 2 (histórico) e depois o export do dia.' : 'Nenhuma nota nas suas bases ainda.', 'inbox')}</div>`;
     return;
   }
-  const telas = { geral: rcGeral, periodo: rcPeriodo, controllers: rcControllers, classificar: rcClassificar, notas: rcNotas, importar: rcImportar, config: rcConfig };
+  const telas = { geral: rcGeral, periodo: rcPeriodo, controllers: rcControllers, chegada: rcChegada, classificar: rcClassificar, notas: rcNotas, importar: rcImportar, config: rcConfig };
   if ((location.hash.split('?')[1] || '') === 'atrasadas') { RC.f.prazo = 'Atrasada'; RC.f.status = 'abertas'; }
   await (telas[aba] || rcGeral)(corpo);
 };
@@ -459,6 +471,59 @@ function stBadge(n) {
   return `<span class="tag ${cls}">${esc(n.status_rc)}${extra}</span>`;
 }
 
+/* ---------- notas que chegam vencidas ou em cima do prazo ----------
+   Notas reclassificadas de outro setor entram no export da manutenção já com o prazo correndo.
+   Chegada = primeiro dia em que a nota apareceu no export. */
+function textoFolga(n) {
+  const f = n.folga_chegada; if (f == null) return '';
+  return f < 0 ? `chegou vencida há ${-f} dia${f === -1 ? '' : 's'}` : f === 0 ? 'chegou vencendo no dia' : `chegou com ${f} dia${f === 1 ? '' : 's'} de prazo`;
+}
+async function rcChegada(corpo) {
+  const T = RC.ch || (RC.ch = { so: 'todas', abertas: false, pag: 0 });
+  const desenhar = () => {
+    destruirGraficos();
+    const base = filtrar(RC.dados, { semStatus: true }).filter((n) => n.chegou_em);
+    const crit = base.filter((n) => CH_ORDEM.includes(n.chegada));
+    const venc = crit.filter((n) => n.chegada === 'Chegou vencida'); const cima = crit.filter((n) => n.chegada === 'Chegou com até 2 dias');
+    const ab = crit.filter((n) => n.aberta);
+    const fora = base.filter((n) => n.status_rc === 'Respondida fora do prazo'); const foraCrit = fora.filter((n) => CH_ORDEM.includes(n.chegada));
+    const lista = crit.filter((n) => (T.so === 'todas' || n.chegada === T.so) && (!T.abertas || n.aberta))
+      .sort((a, b) => (b.aberta - a.aberta) || a.folga_chegada - b.folga_chegada || b.chegou_em.localeCompare(a.chegou_em));
+    const P = 50; const pags = Math.max(1, Math.ceil(lista.length / P)); if (T.pag >= pags) T.pag = pags - 1;
+    const pg = lista.slice(T.pag * P, (T.pag + 1) * P);
+    corpo.innerHTML = filtrosHTML(['regional', 'controller', 'base', 'grupo']) + `
+      <div class="card entra" style="border-left:4px solid var(--gold);margin-bottom:14px;padding:12px 16px"><div class="small">${ic('info-circle')} Aqui ficam as reclamações que <b>já chegaram vencidas</b> ou com <b>até 2 dias de prazo</b> quando entraram na manutenção (normalmente reclassificadas de outro setor). A chegada é o primeiro dia em que a nota veio no export: acompanhamento desde ${dataBR(RC.inicio)}. Quanto mais seguido o export for subido, mais exata é a data.</div></div>
+      <div class="grade g4">
+        ${kpi('Chegaram vencidas', 'clock-x', venc.length, `de ${fmtN(base.length)} que entraram desde ${dataBR(RC.inicio)}`, venc.length ? 'bad' : 'ok')}
+        ${kpi('Chegaram com até 2 dias', 'clock-exclamation', cima.length, 'prazo de 0, 1 ou 2 dias na chegada', cima.length ? 'warn' : 'ok')}
+        ${kpi('Dessas, ainda abertas', 'hourglass', ab.length, `${fmtN(ab.filter((n) => n.status_rc === 'Atrasada').length)} já atrasadas`, ab.length ? 'bad' : 'ok')}
+        ${kpi('Fora do prazo por chegada', 'scale', fora.length ? Math.round((100 * foraCrit.length) / fora.length) : 0, `${fmtN(foraCrit.length)} das ${fmtN(fora.length)} respondidas fora do prazo chegaram assim`, 'navy', '%')}
+      </div>
+      <div class="grade g2" style="margin-top:14px">
+        <div class="card entra"><h3>Por base</h3><div class="cap">Notas que chegaram vencidas ou com até 2 dias</div><div class="graf"><canvas id="ch1"></canvas></div></div>
+        <div class="card entra"><h3>Por grupo SAP de origem</h3><div class="cap">De onde vêm as notas que chegam em cima</div><div class="graf"><canvas id="ch2"></canvas></div></div>
+      </div>
+      <div class="ferr" style="margin-top:14px"><div class="seg">${[['todas', 'Todas'], ['Chegou vencida', 'Chegaram vencidas'], ['Chegou com até 2 dias', 'Até 2 dias']].map(([v, t]) => `<button class="btn btn-mini ${T.so === v ? 'btn-primario' : ''}" data-so="${esc(v)}">${t}</button>`).join(' ')}</div>
+        <label class="check"><input type="checkbox" id="chab" ${T.abertas ? 'checked' : ''}> Só as abertas</label><span class="sp">${fmtN(lista.length)} notas</span><button class="btn" id="chxls">${ic('file-spreadsheet')} Exportar Excel</button></div>
+      <div class="card" style="padding:0"><div class="tw" style="border:0"><table><thead><tr><th>Nota</th><th>Situação hoje</th><th>Base · controller</th><th>Cidade</th><th>Criada em</th><th>Chegou na manutenção</th><th>Prazo</th><th>Na chegada</th><th>Grupo SAP</th><th>Criada por</th></tr></thead>
+      <tbody>${pg.map((n) => `<tr class="lin" data-n="${esc(n.nota)}"><td><b>${esc(n.nota)}</b></td><td>${stBadge(n)}</td><td><b>${esc(n.base)}</b><div class="small muted">${esc(titulo(n.controller))}</div></td><td>${esc(titulo(n.cidade || ''))}</td>
+        <td>${dataBR(n.criada_em)}</td><td>${dataBR(n.chegou_em)}</td><td>${dataBR(n.prazo)}</td><td><span class="tag ${n.folga_chegada < 0 ? 't-bad' : 't-warn'}">${textoFolga(n)}</span></td><td>${esc(n.grupo_txt || '')}</td><td>${esc(n.criada_por || '')}</td></tr>`).join('')
+        || `<tr><td colspan="10">${vazio('Nenhuma nota chegou vencida ou em cima do prazo no filtro.', 'circle-check')}</td></tr>`}</tbody></table></div></div>
+      <div class="pager">${pags > 1 ? `<button class="btn btn-mini" data-p="-1" ${T.pag ? '' : 'disabled'}>‹</button> Página ${T.pag + 1} de ${pags} <button class="btn btn-mini" data-p="1" ${T.pag < pags - 1 ? '' : 'disabled'}>›</button>` : ''}</div>`;
+    ligarFiltros(corpo, desenhar); animarNumeros(corpo);
+    const bs = opcoes(crit, 'base');
+    barrasEmpilhadas($('#ch1'), bs, CH_ORDEM.map((c) => ({ nome: c, cor: CH_COR[c], dados: bs.map((b) => crit.filter((n) => n.base === b && n.chegada === c).length) })), { horizontal: true });
+    const gp = contarPor(crit.map((n) => ({ g: n.grupo_txt || 'Sem grupo' })), 'g'); const gk = Object.keys(gp).sort((a, b) => gp[b] - gp[a]).slice(0, 8);
+    barrasEmpilhadas($('#ch2'), gk, CH_ORDEM.map((c) => ({ nome: c, cor: CH_COR[c], dados: gk.map((g) => crit.filter((n) => (n.grupo_txt || 'Sem grupo') === g && n.chegada === c).length) })), { horizontal: true });
+    $$('[data-so]', corpo).forEach((b) => { b.onclick = () => { T.so = b.dataset.so; T.pag = 0; desenhar(); }; });
+    $('#chab').onchange = (e) => { T.abertas = e.target.checked; T.pag = 0; desenhar(); };
+    $('tbody', corpo).onclick = (e) => { const tr = e.target.closest('tr[data-n]'); if (tr) detalheNota(RC.dados.find((n) => n.nota === tr.dataset.n), desenhar); };
+    $('.pager', corpo).onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) { T.pag += Number(b.dataset.p); desenhar(); } };
+    $('#chxls').onclick = () => exportarNotas(lista);
+  };
+  desenhar();
+}
+
 /* ---------- notas ---------- */
 const COLS_NOTAS = [
   ['nota', 'Nota'], ['status_rc', 'Situação'], ['status', 'Status'], ['controller', 'Controller'], ['base', 'Base'], ['cidade', 'Cidade'], ['prazo', 'Prazo'],
@@ -495,6 +560,7 @@ function detalheNota(n, depois) {
       ${F('Cidade', esc(titulo(n.cidade)))}${F('Bairro', esc(titulo(n.bairro)))}${F('Rua', esc(titulo(n.rua)))}
       ${F('Ponto de referência', esc(n.ponto_ref))}${F('Área', esc(titulo(n.area)))}${F('Regional', esc(n.regional))}
       ${F('Criada em', dataBR(n.criada_em) + (n.criada_as ? ' ' + esc(n.criada_as) : ''))}${F('Prazo de resposta', dataBR(n.prazo))}${F('Fim da avaria', dataBR(n.fim_avaria))}
+      ${F('Chegou na manutenção', n.chegou_em ? dataBR(n.chegou_em) + ' · ' + textoFolga(n) : '<span class="muted">antes do início do acompanhamento</span>')}
       ${F('Grupo SAP', esc(n.grupo_txt))}${F('Code SAP', esc(n.code_txt))}${F('Grupo de codes', esc(n.grupo_codes))}
       ${F('Criada por', esc(n.criada_por))}${F('Modificada por', esc(n.modificada_por) + (n.modificada_em ? ' em ' + dataBR(n.modificada_em) : ''))}${F('Centro de trabalho', esc(n.centro))}</div>
       <div class="card" style="background:var(--surface-2);box-shadow:none;margin-top:6px"><b>Tipo de reclamação</b>
@@ -510,6 +576,7 @@ function exportarNotas(l) {
   const linhas = l.map((n) => ({ 'Nota': n.nota, 'Situação do prazo': n.status_rc, 'Status usuário': n.status, 'Controller': titulo(n.controller), 'Base': n.base, 'Regional': n.regional,
     'Cidade': n.cidade, 'Bairro': n.bairro, 'Rua': n.rua, 'Cliente': n.cliente, 'Instalação': n.instalacao, 'Conta contrato': n.conta_contrato, 'Área': n.area,
     'Criada em': n.criada_em, 'Prazo de resposta': n.prazo, 'Dias restantes': n.aberta ? n.dias_restantes : null, 'Fim da avaria': n.fim_avaria,
+    'Chegou na manutenção': n.chegou_em, 'Dias de prazo na chegada': n.folga_chegada, 'Chegada': n.chegada,
     'Tipo de reclamação': n.tipo, 'Grupo do tipo': n.tipo_grupo, 'Grupo SAP': n.grupo_txt, 'Code SAP': n.code_txt, 'Grupo de codes': n.grupo_codes, 'Classificada por': n.tipo_por }));
   const ws = XLSX.utils.json_to_sheet(linhas); ws['!cols'] = Object.keys(linhas[0] || {}).map((k) => ({ wch: Math.max(12, Math.min(34, k.length + 4)) }));
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Reclamações');
