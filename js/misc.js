@@ -6,7 +6,7 @@
 'use strict';
 
 const MISC = {
-  porBase: null, info: null, base: '',
+  porBase: null, info: null, base: '', ano: null,   // ano: null = o mais recente
   alim: { ord: 'arv', todos: false },
   efet: { st: '', cod: '', q: '', pag: 0, aberto: null },
   aten: { ind: '', q: '', pag: 0 },
@@ -91,9 +91,11 @@ const pctN = (a, b) => (b ? Math.round((100 * a) / b) : 0);
 /* ---------- dados ---------- */
 async function miscCarregar(forcar = false) {
   if (MISC.porBase && !forcar) return;
-  const [i, r] = await Promise.all([sb.rpc('misc_info'), sb.rpc('misc_ler')]);
-  if (i.error) throw i.error; if (r.error) throw r.error;
+  const i = await sb.rpc('misc_info'); if (i.error) throw i.error;
   MISC.info = i.data || {};
+  const anos = MISC.info.anos || [];
+  if (!anos.includes(MISC.ano)) MISC.ano = anos[0] ?? null;
+  const r = await sb.rpc('misc_ler', MISC.ano ? { p_ano: MISC.ano } : {}); if (r.error) throw r.error;
   MISC.porBase = {};
   (r.data || []).forEach((x) => { (MISC.porBase[x.base] ||= {})[x.secao] = x.dados; });
 }
@@ -150,6 +152,7 @@ Rotas.misc = async function misc(alvo, partes) {
   alvo.innerHTML = `<div class="cab-modulo entra"><div class="logo" style="--cor:${esc(s?.cor || '#2A6BB0')}">${ic(s?.icone || 'chart-dots-3')}</div>
       <div><h1>Efetividade das miscelâneas</h1><div class="sub">${v ? `Miscelâneas de ${dataBR(v.inicio)} a ${dataBR(v.ref)} · atualizado em ${dataHoraBR(v.gerado)}` : 'Nenhum dado enviado ainda'}</div></div>
       <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+        ${(MISC.info?.anos || []).length ? `<div class="campo" style="margin:0;min-width:100px"><select class="input" id="mano" aria-label="Ano" style="padding:7px 9px">${MISC.info.anos.map((a) => `<option value="${a}" ${MISC.ano === a ? 'selected' : ''}>${a}</option>`).join('')}</select></div>` : ''}
         <div class="campo" style="margin:0;min-width:200px"><select class="input" id="mbase" style="padding:7px 9px"><option value="">${MISC.info?.bases ? 'Minhas bases' : 'Todas as bases'}</option>${BASES.filter((b) => MISC.porBase[b]).map((b) => `<option ${MISC.base === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></div>
         <button class="btn btn-mini" id="mrec" title="Baixa os números de novo">${ic('refresh')}</button>
         <span class="tag ${nv === 'admin' ? 't-gold' : 't-blue'}">${NIVEL_NOME[nv] || 'Ver'}${MISC.info?.bases ? ' · ' + esc(MISC.info.bases.join(', ')) : ''}</span></div></div>
@@ -157,6 +160,10 @@ Rotas.misc = async function misc(alvo, partes) {
     <div id="m-corpo"></div>`;
   $('.abas', alvo).onclick = (e) => { const b = e.target.closest('[data-a]'); if (b) location.hash = '#/misc/' + b.dataset.a; };
   $('#mbase').onchange = (e) => { MISC.base = e.target.value; MISC.efet.pag = 0; MISC.aten.pag = 0; MISC.efet.aberto = null; rotear(); };
+  const sa = $('#mano'); if (sa) sa.onchange = async (e) => {
+    MISC.ano = Number(e.target.value); MISC.porBase = null;
+    Object.assign(MISC.efet, { pag: 0, aberto: null, cod: '' }); MISC.aten.pag = 0; rotear();
+  };
   $('#mrec').onclick = async () => { await miscCarregar(true); toast('Números atualizados.'); rotear(); };
   const corpo = $('#m-corpo');
   if (!v) {
@@ -369,10 +376,10 @@ function mAtencao(corpo, v) {
   const comArv = A.filter((x) => x.arv > 0).length; const chi = A.reduce((a, x) => a + x.chi, 0);
   const semLoc = v.misc - v.loc;
   corpo.innerHTML = `<div class="grade g4">
-      ${mKpi('Reincidentes sem miscelânea', `<span style="color:var(--bad)">${nAnim(A.length)}</span>`, '2 ou mais ocorrências nos últimos 90 dias e nenhuma miscelânea a até 500 m no ano', 'bad',
-        dica('Reincidentes sem miscelânea', `Trafos com 2 ou mais ocorrências (no trafo ou na chave que o protege) entre ${dataBR(new Date(Date.parse(v.ref) - 89 * 864e5).toISOString().slice(0, 10))} e ${dataBR(v.ref)}, sem nenhuma miscelânea localizada a até 500 m desde ${dataBR(v.inicio)}.`))}
+      ${mKpi('Reincidentes sem miscelânea', `<span style="color:var(--bad)">${nAnim(A.length)}</span>`, `2 ou mais ocorrências nos 90 dias até ${dataBR(v.ref)} e nenhuma miscelânea a até 500 m em 12 meses`, 'bad',
+        dica('Reincidentes sem miscelânea', `Trafos com 2 ou mais ocorrências (no trafo ou na chave que o protege) entre ${dataBR(new Date(Date.parse(v.ref) - 89 * 864e5).toISOString().slice(0, 10))} e ${dataBR(v.ref)}, sem nenhuma miscelânea localizada a até 500 m nos 12 meses até essa data.`))}
       ${mKpi('Com ocorrência por árvore', nAnim(comArv), `${pct(comArv, A.length)} deles: onde a poda tem mais chance de resultado`, 'ok')}
-      ${mKpi('CHI perdido neles', nAnim(Math.round(chi)), 'nos últimos 90 dias', 'navy')}
+      ${mKpi('CHI perdido neles', nAnim(Math.round(chi)), `nos 90 dias até ${dataBR(v.ref)}`, 'navy')}
       ${mKpi('Miscelâneas sem trafo achado', nAnim(pctN(semLoc, v.misc), '%'), `${fmtN(semLoc)} miscelâneas: podem ter ido a alguns destes trafos sem a gente saber`, 'warn')}</div>
     ${mSec('list-details', 'Reincidentes que ainda não receberam miscelânea', 'ordem: mais ocorrências primeiro')}
     <div class="filtros">
