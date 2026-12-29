@@ -3,7 +3,7 @@
    ===================================================================== */
 'use strict';
 
-const ICONE_SECAO = { 'Relacionamento com Cliente': 'heart-handshake', 'Operação da rede': 'bolt', 'Pessoas e rotina': 'users', 'Segurança': 'shield-check', 'Gestão e indicadores': 'chart-bar', 'Outros sistemas': 'apps' };
+const ICONE_SECAO = { 'Relacionamento com Cliente': 'heart-handshake', 'Operação da rede': 'bolt', 'Pessoas e rotina': 'users', 'Segurança': 'shield-check', 'Manutenção AT': 'building-broadcast-tower', 'Gestão e indicadores': 'chart-bar', 'Outros sistemas': 'apps' };
 
 function saudacao() {
   const h = Number(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo', hour: 'numeric', hour12: false }));
@@ -301,6 +301,11 @@ async function carregarAlertas() {
     const { data } = await sb.rpc('vis_resumo');
     const el = $('#alerta-vistorias');
     if (data && el) el.innerHTML = data.atrasadas ? `<span class="alerta-c"><span class="dot"></span>${fmtN(data.atrasadas)} atrasada${data.atrasadas > 1 ? 's' : ''}</span>` : '<span class="tag t-ok">Nada atrasado</span>';
+  }
+  if (nivelDe('reguladores')) {
+    const { data } = await sb.rpc('at_resumo');
+    const el = $('#alerta-reguladores');
+    if (data && el) el.innerHTML = data.atrasados ? `<span class="alerta-c"><span class="dot"></span>${fmtN(data.atrasados)} atrasado${data.atrasados > 1 ? 's' : ''}</span>` : `<span class="tag t-ok">${fmtN(data.abertos)} em andamento</span>`;
   }
   if (nivelDe('juridico')) {
     const { data } = await sb.rpc('jur_resumo');
