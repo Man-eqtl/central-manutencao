@@ -101,6 +101,8 @@ async function bhCarregar(forcar = false) {
 }
 const BH_PARCIAL = 'Só saldos positivos';
 const bhImportParcial = (imp) => !!imp?.observacao?.startsWith(BH_PARCIAL);
+// total do banco: soma só de quem está positivo. Saldo negativo não abate o banco da empresa.
+const bhSomaPos = (l, k) => l.reduce((s, p) => s + Math.max(0, Number(p[k]) || 0), 0);
 function bhInvalidar() { BH.dados = null; BH.pos = null; }
 
 // feriados de uma pessoa: nacionais + os da base ou da regional dela
@@ -243,9 +245,9 @@ Paginas.bh = async (alvo) => {
     corpo.innerHTML = `
       <div class="kpis">
         <div class="kpi" style="--kpi-cor:#2B3F55"><div class="kpi-rot">Colaboradores</div><div class="kpi-val">${P.length}</div></div>
-        <div class="kpi" style="--kpi-cor:#2F6F9F"><div class="kpi-rot">Saldo atual</div><div class="kpi-val">${fmtH(soma(P, 'saldo_atual'))}</div></div>
+        <div class="kpi" style="--kpi-cor:#2F6F9F"><div class="kpi-rot">Saldo atual</div><div class="kpi-val">${fmtH(bhSomaPos(P, 'saldo_atual'))}</div><div class="kpi-det">${(() => { const ng = P.filter((p) => p.saldo_atual < -0.005); return ng.length ? `soma de quem está positivo · ${ng.length} negativo(s) (${fmtN(soma(ng, 'saldo_atual'))}) fora da conta` : 'soma de quem está positivo'; })()}</div></div>
         <div class="kpi" style="--kpi-cor:#1A4468"><div class="kpi-rot">Folgas no período</div><div class="kpi-val">${fmtH(soma(P, 'prog'))}</div></div>
-        <div class="kpi" style="--kpi-cor:#5E7489"><div class="kpi-rot">Após as folgas</div><div class="kpi-val">${fmtH(soma(P, 'apos'))}</div><div class="kpi-det">saldo atual − folgas do período</div></div>
+        <div class="kpi" style="--kpi-cor:#5E7489"><div class="kpi-rot">Após as folgas</div><div class="kpi-val">${fmtH(bhSomaPos(P, 'apos'))}</div><div class="kpi-det">soma de quem continua positivo depois das folgas</div></div>
         <div class="kpi" style="--kpi-cor:${BH_COR.vermelho}"><div class="kpi-rot">Faltando (${N.length})</div><div class="kpi-val">${fmtH(Math.abs(soma(N, 'apos')))}</div><div class="kpi-det">${N.length} ficam negativos</div></div>
         <div class="kpi" style="--kpi-cor:${BH_COR.verde}"><div class="kpi-rot">Sobrando (${S.length})</div><div class="kpi-val">${fmtH(soma(S, 'apos'))}</div><div class="kpi-det">${S.length} continuam com saldo</div></div>
       </div>
@@ -284,7 +286,7 @@ async function bhPosicoes() {
 function bhSerieEvolucao(porData, ids) {
   return [...porData.keys()].sort().map((d) => {
     let total = 0, n = 0, neg = 0, hNeg = 0;
-    porData.get(d).forEach((v, id) => { if (!ids.has(id)) return; total += v.saldo; n++; if (v.saldo < -0.005) { neg++; hNeg += v.saldo; } });
+    porData.get(d).forEach((v, id) => { if (!ids.has(id)) return; total += Math.max(0, v.saldo); n++; if (v.saldo < -0.005) { neg++; hNeg += v.saldo; } });
     return { d, total, n, neg, hNeg };
   }).filter((x) => x.n > 0);
 }
@@ -412,7 +414,7 @@ function bhGraficoEvolucao(el, porData, pessoas, escopoTxt) {
   if (!porData) { el.innerHTML = `<h3 class="bh-ev-tit">Evolução do saldo acumulado</h3><div class="small muted">Não consegui carregar as planilhas importadas. Clique em Atualizar.</div>`; return; }
   const S = bhSerieEvolucao(porData, new Set(pessoas.map((p) => p.id)));
   const v = S.length >= 2 ? S[S.length - 1].total - S[S.length - 2].total : null;
-  el.innerHTML = `<div class="bh-ev-cab"><div><h3>Evolução do saldo acumulado</h3><div class="small muted">Soma dos saldos de cada planilha do ponto importada · ${esc(escopoTxt)} · conta quem está hoje no painel</div></div>
+  el.innerHTML = `<div class="bh-ev-cab"><div><h3>Evolução do saldo acumulado</h3><div class="small muted">Soma dos saldos positivos de cada planilha do ponto importada (negativo não abate) · ${esc(escopoTxt)} · conta quem está hoje no painel</div></div>
       ${v != null ? `<div class="bh-ev-var"><span class="small muted">desde a planilha anterior</span><b>${bhVar(v)}</b></div>` : ''}</div>
     <div class="bh-ev-plot"></div>`;
   const plot = el.querySelector('.bh-ev-plot');
@@ -423,7 +425,7 @@ function bhGraficoEvolucao(el, porData, pessoas, escopoTxt) {
   bhLinha(plot, {
     aria: 'Evolução do saldo acumulado do banco de horas',
     pts: S.map((p, i) => ({ v: p.total, x: bhDiaMes(p.d), x2: i ? sg(p.total - S[i - 1].total) : '' })),
-    dica: (i) => { const p = S[i]; return bhLinhaDica(`Planilha até ${fmtData(p.d)}`, [['Saldo acumulado', fmtN(p.total)], i && [`Desde ${bhDiaMes(S[i - 1].d)}`, sg(p.total - S[i - 1].total)], ['Pessoas', p.n], ['Com saldo negativo', p.neg]]); },
+    dica: (i) => { const p = S[i]; return bhLinhaDica(`Planilha até ${fmtData(p.d)}`, [['Saldo acumulado', fmtN(p.total)], i && [`Desde ${bhDiaMes(S[i - 1].d)}`, sg(p.total - S[i - 1].total)], ['Pessoas', p.n], ['Com saldo negativo', p.neg ? `${p.neg} (${fmtN(p.hNeg)}, fora da soma)` : 0]]); },
   });
   el.insertAdjacentHTML('beforeend', `<details class="bh-ev-tab"><summary class="small">Ver em tabela</summary><div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Planilha até</th><th class="r">Saldo acumulado</th><th class="r">Variação</th><th class="r">Pessoas</th><th class="r">Com saldo negativo</th></tr></thead><tbody>
       ${S.map((p, i) => ({ p, i })).reverse().map(({ p, i }) => `<tr><td class="nowrap">${fmtData(p.d)}</td><td class="r num"><b>${fmtN(p.total)}</b></td><td class="r num">${i ? sg(p.total - S[i - 1].total) : '—'}</td><td class="r num">${p.n}</td><td class="r num">${p.neg}${p.neg ? ` <span class="small muted">(${fmtN(p.hNeg)})</span>` : ''}</td></tr>`).join('')}
@@ -442,13 +444,12 @@ function bhSerieProjecao(D, C) {
     d.lista = d.lista || []; d.lista.push(f);
   });
   const negs = () => [...saldo.values()].filter((v) => v < -0.005).length;
-  let total = [...saldo.values()].reduce((s, v) => s + v, 0);
-  const S = [{ d: null, total, h: 0, n: 0, pend: 0, neg: negs() }];
+  const pos = () => [...saldo.values()].reduce((s, v) => s + Math.max(0, v), 0);
+  const S = [{ d: null, total: pos(), h: 0, n: 0, pend: 0, neg: negs() }];
   [...porDia.keys()].sort().forEach((dt) => {
     const d = porDia.get(dt);
     d.lista.forEach((f) => saldo.set(f.colaborador_id, saldo.get(f.colaborador_id) - f.horas_previstas));
-    total -= d.h;
-    S.push({ d: dt, total, h: d.h, n: d.pessoas.size, pend: d.pend, neg: negs() });
+    S.push({ d: dt, total: pos(), h: d.h, n: d.pessoas.size, pend: d.pend, neg: negs() });
   });
   return S;
 }
@@ -456,7 +457,7 @@ function bhGraficoProjecao(el, D, C, escopoTxt) {
   const S = bhSerieProjecao(D, C);
   const fim = S[S.length - 1];
   const pend = S.reduce((s, p) => s + p.pend, 0);
-  el.innerHTML = `<div class="bh-ev-cab"><div><h3>Saldo após as folgas</h3><div class="small muted">Começa no saldo atual e desce a cada dia de folga de ${fmtData(stBH.de)} a ${fmtData(stBH.ate)} (aprovadas e pedidos) · ${esc(escopoTxt)}${C.P.length !== C.escopo.length ? ` · ${C.P.length} pessoas nos filtros` : ''}</div></div>
+  el.innerHTML = `<div class="bh-ev-cab"><div><h3>Saldo após as folgas</h3><div class="small muted">Soma de quem está positivo: começa no saldo atual e desce a cada dia de folga de ${fmtData(stBH.de)} a ${fmtData(stBH.ate)} (aprovadas e pedidos) · ${esc(escopoTxt)}${C.P.length !== C.escopo.length ? ` · ${C.P.length} pessoas nos filtros` : ''}</div></div>
       ${S.length > 1 ? `<div class="bh-ev-var"><span class="small muted">ao fim das folgas</span><b>${fmtN(fim.total)}</b></div>` : ''}</div>
     <div class="bh-ev-plot"></div>`;
   const plot = el.querySelector('.bh-ev-plot');
@@ -471,7 +472,7 @@ function bhGraficoProjecao(el, D, C, escopoTxt) {
       return bhLinhaDica(`Depois de ${rotDia(p.d)}`, [['Saldo', fmtN(p.total)], ['Folgas no dia', `${fmtN(p.h)} · ${p.n} pessoa(s)`], p.pend > 0.005 && ['Ainda em pedido', fmtN(p.pend)], ['Com saldo negativo', p.neg]]);
     },
   });
-  el.insertAdjacentHTML('beforeend', `<div class="small muted mt-s">${S.length - 1} dia(s) com folga · ${fmtN(S[0].total - fim.total)} de folgas${pend > 0.005 ? `, das quais ${fmtN(pend)} ainda são pedidos aguardando aprovação` : ''} · ${fim.neg} pessoa(s) terminam com saldo negativo.</div>
+  el.insertAdjacentHTML('beforeend', `<div class="small muted mt-s">${S.length - 1} dia(s) com folga · ${fmtN(S.reduce((a, p) => a + p.h, 0))} de folgas${pend > 0.005 ? `, das quais ${fmtN(pend)} ainda são pedidos aguardando aprovação` : ''} · ${fim.neg} pessoa(s) terminam com saldo negativo.</div>
     <details class="bh-ev-tab"><summary class="small">Ver em tabela</summary><div class="tabela-wrap mt-s"><table class="tabela"><thead><tr><th>Dia</th><th class="r">Folgas no dia</th><th class="r">Pessoas</th><th class="r">Saldo depois</th><th class="r">Com saldo negativo</th></tr></thead><tbody>
       <tr><td>Agora</td><td class="r num">—</td><td class="r num">${C.P.length}</td><td class="r num"><b>${fmtN(S[0].total)}</b></td><td class="r num">${S[0].neg}</td></tr>
       ${S.slice(1).map((p) => `<tr><td class="nowrap">${esc(rotDia(p.d))}</td><td class="r num">${fmtN(p.h)}${p.pend > 0.005 ? ` <span class="small muted">(${fmtN(p.pend)} em pedido)</span>` : ''}</td><td class="r num">${p.n}</td><td class="r num"><b>${fmtN(p.total)}</b></td><td class="r num">${p.neg}</td></tr>`).join('')}
@@ -607,7 +608,7 @@ function bhAbaBases(el, D, C) {
   const P = C.P;
   const agg = (g) => {
     const n = g.filter((p) => p.sit === 'neg'); const s = g.filter((p) => p.sit === 'pos'); const soma = (l, k) => l.reduce((a, p) => a + p[k], 0);
-    return { pessoas: g.length, saldo: soma(g, 'saldo_atual'), folgas: soma(g, 'prog'), apos: soma(g, 'apos'), comFalta: n.length, faltando: Math.abs(soma(n, 'apos')), comSobra: s.length, sobrando: soma(s, 'apos') };
+    return { pessoas: g.length, saldo: bhSomaPos(g, 'saldo_atual'), folgas: soma(g, 'prog'), apos: bhSomaPos(g, 'apos'), comFalta: n.length, faltando: Math.abs(soma(n, 'apos')), comSobra: s.length, sobrando: soma(s, 'apos') };
   };
   const itens = []; const linhas = [];
   [...new Set(P.map((p) => p.regional))].sort().forEach((reg) => {
@@ -619,7 +620,7 @@ function bhAbaBases(el, D, C) {
   });
   linhas.push({ rot: 'Total', rg: true, total: true, ...agg(P) });
   const mx = Math.max(1, ...itens.map((i) => Math.max(Math.abs(i.saldo), i.folgas)));
-  el.innerHTML = `<div class="card"><div class="card-tit">Saldo de BH × folgas programadas</div><div class="card-sub">Quando a barra de folgas passa a de saldo, a base fica com horas faltando.</div>
+  el.innerHTML = `<div class="card"><div class="card-tit">Saldo de BH × folgas programadas</div><div class="card-sub">Quando a barra de folgas passa a de saldo, a base fica com horas faltando. Saldo e saldo após somam só quem está positivo; o negativo aparece em Faltando.</div>
     <div class="bh-lg"><span><i style="background:${BH_COR.azulClaro}"></i>Saldo de BH</span><span><i style="background:${BH_COR.azul}"></i>Folgas programadas no período</span><span>Número à direita: saldo após as folgas</span></div>
     <div class="bh-hb">${itens.map((i) => `<div class="lb ${i.rg ? 'rg' : ''}">${esc(i.rot)}</div><div class="tr"><i style="width:${(Math.max(0, i.saldo) / mx) * 100}%;background:${BH_COR.azulClaro}" title="Saldo ${fmtN(i.saldo)}"></i><i style="width:${(i.folgas / mx) * 100}%;background:${BH_COR.azul}" title="Folgas ${fmtN(i.folgas)}"></i></div><div class="av ${clsSaldo(i.apos)}">${sg(i.apos)}</div>`).join('')}</div></div>
     <div class="tabela-wrap mt"><table class="tabela"><thead><tr><th>Regional / base</th><th class="r">Pessoas</th><th class="r">Saldo atual</th><th class="r">Folgas</th><th class="r">Saldo após</th><th class="r">Com falta</th><th class="r">Faltando</th><th class="r">Com sobra</th><th class="r">Sobrando</th></tr></thead><tbody>
